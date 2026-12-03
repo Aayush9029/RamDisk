@@ -32,3 +32,5 @@ A macOS menu bar app that creates a RAM disk and lets coding agents work on it. 
 - macOS frees the memory of a RAM disk only at eject. Deleted files keep their memory. `HelperCommand.reclaimMemory` copies the files to the SSD, makes a new disk, and copies them back.
 - The bar width is `DotBar.defaultColumns` cells of `DotBar.pitch` points. The panel width comes from these two values, so the shader cells stay square.
 - `AgentIntegrations` edits the user's agent configuration files. Test it only with a temporary home folder.
+- Only the user mounts the disk: the app, `ramdisk mount`, or "Mount at Login" when the app launches. The MCP server and `ramdisk workspace` never mount it, so an ejected disk stays ejected.
+- The launch agent has `RunAtLoad` off, and launchd starts the helper on demand. Quit ejects the disk and unregisters the helper.

@@ -40,6 +40,7 @@ public actor HelperCore {
     private var lastMaintenance = Date()
     private var lastSnapshot = Date()
     private var ticks = 0
+    private var hasConfiguration = false
 
     public init(binaryPath: String) {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -53,20 +54,13 @@ public actor HelperCore {
     public func start() {
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         linkBinary()
-        let hasConfiguration = loadConfiguration()
+        hasConfiguration = loadConfiguration()
         status.helperBuild = RamDiskConstants.buildStamp(ofExecutableAt: binaryPath)
         status.helperPath = binaryPath
         activeName = DiskManager.mounted(name: status.configuration.volumeName) != nil ? status.configuration.volumeName : nil
         status.agents = integrations.statuses()
         refresh()
         publish()
-
-        if hasConfiguration, status.configuration.mountAtLogin, !status.disk.isMounted, isFirstStartSinceBoot() {
-            if let failure = createDisk() {
-                status.lastError = failure
-                publish()
-            }
-        }
 
         Task {
             while true {
@@ -127,6 +121,13 @@ public actor HelperCore {
         case .createDisk:
             status.lastError = nil
             return createDisk()
+        case .mountAtLoginIfNeeded:
+            // The app sends this at launch. A helper that launchd starts for the CLI or an agent does not mount the disk.
+            guard hasConfiguration, status.configuration.mountAtLogin, !status.disk.isMounted, isFirstStartSinceBoot() else {
+                return nil
+            }
+            status.lastError = createDisk()
+            return nil
         case .eject(let force):
             return eject(force: force)
         case .setConfiguration(let configuration):

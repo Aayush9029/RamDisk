@@ -142,6 +142,9 @@ final class AppModel {
     }
 
     private func apply(_ new: HelperStatus) {
+        if !hasLoadedStatus {
+            run(.mountAtLoginIfNeeded)
+        }
         if !hasLoadedStatus || (!new.disk.isMounted && !isBusy && status.configuration != new.configuration) {
             draftSize = new.configuration.sizeBytes
         }
@@ -269,6 +272,21 @@ final class AppModel {
 
     func quit() {
         NSApp.terminate(nil)
+    }
+
+    /// Quit stops all of RamDisk: the disk ejects and the helper stops, so an agent cannot start it again.
+    func shutDown() async {
+        pollTask?.cancel()
+        // The last poll can be 10 seconds old, and the CLI can mount the disk between polls.
+        let isMounted = (try? await helper.status())?.disk.isMounted ?? disk.isMounted
+        if isMounted {
+            do {
+                try await helper.run(.eject(force: false))
+            } catch {
+                try? await helper.run(.eject(force: true))
+            }
+        }
+        await helper.unregister()
     }
 
     private func run(_ command: HelperCommand) {

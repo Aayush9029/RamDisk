@@ -257,6 +257,7 @@ public struct HelperStatus: Codable, Equatable, Sendable {
 
 public enum HelperCommand: Codable, Equatable, Sendable {
     case createDisk
+    case mountAtLoginIfNeeded
     case eject(force: Bool)
     case setConfiguration(DiskConfiguration)
     case rescan

@@ -10,15 +10,25 @@ extension HelperConnection: HelperBackend {}
 
 public enum MountError: LocalizedError {
     case timedOut
+    case notMounted
 
     public var errorDescription: String? {
-        "The RAM disk did not mount. Open the RamDisk app and create the disk."
+        switch self {
+        case .timedOut: "The RAM disk did not mount. Open the RamDisk app and create the disk."
+        case .notMounted: "The RAM disk is not mounted. Use the normal disk. Only the user mounts the RAM disk, in the RamDisk app or with `ramdisk mount`."
+        }
     }
 }
 
 extension HelperBackend {
-    /// Mounts the disk when it is not mounted, and returns the mount path.
+    /// Agents use only a disk that the user mounted. A disk that the user ejected stays ejected.
     public func mountedRoot() async throws -> String {
+        guard let path = try await status().disk.mountPath else { throw MountError.notMounted }
+        return path
+    }
+
+    /// Mounts the disk when it is not mounted, and returns the mount path.
+    public func mount() async throws -> String {
         if let path = try await status().disk.mountPath { return path }
         try await run(.createDisk)
         for _ in 0..<40 {
@@ -35,7 +45,7 @@ public struct MCPServer: Sendable {
     RamDisk gives this Mac a disk that lives in memory. Use it for files that are cheap to make again: build output, \
     dependency caches, temporary clones, and scratch files of subagents. Reads and writes there do not touch the SSD.
 
-    Call ramdisk_create_workspace to get a directory, and work in that directory. The disk loses its contents at eject \
+    If the disk is not mounted, use the normal disk. Only the user mounts the RAM disk. Call ramdisk_create_workspace to get a directory, and work in that directory. The disk loses its contents at eject \
     or restart, so keep source code and results that matter on the normal disk. Call ramdisk_remove_workspace when the \
     work is done. Call ramdisk_status before a large write to see the free space.
     """
@@ -105,7 +115,7 @@ public struct MCPServer: Sendable {
         tool("ramdisk_status", "Reports the RAM disk mount path, capacity, free space, and the memory pressure of the Mac."),
         tool(
             "ramdisk_create_workspace",
-            "Creates an empty directory on the RAM disk and returns its absolute path. Mounts the disk first when it is not mounted.",
+            "Creates an empty directory on the RAM disk and returns its absolute path. Fails when the disk is not mounted.",
             properties: ["name": ["type": "string", "description": "A short label for the directory, for example the task or repository name."]]
         ),
         tool("ramdisk_list_workspaces", "Lists the workspace directories on the RAM disk, newest first."),

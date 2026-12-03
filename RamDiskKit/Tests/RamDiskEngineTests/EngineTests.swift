@@ -234,10 +234,22 @@ private actor FakeBackend: HelperBackend {
         return (result?["content"] as? [[String: Any]])?.first?["text"] as? String
     }
 
-    @Test func createWorkspaceMountsTheDiskAndUsesTheClientFolder() async throws {
+    @Test func createWorkspaceDoesNotMountAnEjectedDisk() async throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
         let backend = FakeBackend(mountRoot: root.path, mounted: false)
+        let server = MCPServer(backend: backend, environment: [:])
+
+        let created = await call(server, "tools/call", ["name": "ramdisk_create_workspace", "arguments": ["name": "api tests"]])
+        #expect((created?["result"] as? [String: Any])?["isError"] as? Bool == true)
+        #expect(await backend.commands.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    @Test func createWorkspaceUsesTheClientFolder() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = FakeBackend(mountRoot: root.path, mounted: true)
         let server = MCPServer(backend: backend, environment: [:])
 
         let hello = await call(server, "initialize", ["protocolVersion": "2025-03-26", "clientInfo": ["name": "codex-mcp-client"]])
@@ -247,7 +259,6 @@ private actor FakeBackend: HelperBackend {
         let path = try #require(text(created))
         #expect(path.hasPrefix(root.path + "/agents/codex/api-tests-"))
         #expect(FileManager.default.fileExists(atPath: path))
-        #expect(await backend.commands == [.createDisk])
 
         let removed = await call(server, "tools/call", ["name": "ramdisk_remove_workspace", "arguments": ["path": path]])
         #expect((removed?["result"] as? [String: Any])?["isError"] as? Bool == false)

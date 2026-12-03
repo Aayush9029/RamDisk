@@ -10,7 +10,7 @@ public enum RamDiskCommandLine {
       ramdisk eject [--force]     Eject the RAM disk
       ramdisk reclaim             Make a new disk with the same files, to return memory to macOS
       ramdisk path                Print the mount path
-      ramdisk workspace [name]    Create a workspace directory and print its path
+      ramdisk workspace [name]    Create a workspace directory on the mounted disk and print its path
       ramdisk connect <agent>     Add the RamDisk MCP server to an agent: claude, codex, or opencode
       ramdisk disconnect <agent>  Remove the RamDisk MCP server from an agent
       ramdisk mcp                 Run the MCP server on stdio
@@ -73,7 +73,7 @@ public enum RamDiskCommandLine {
                     print(summary(status))
                 }
             case "mount":
-                print(try await helper.mountedRoot())
+                print(try await helper.mount())
             case "eject":
                 try await helper.run(.eject(force: arguments.contains("--force")))
             case "reclaim":
