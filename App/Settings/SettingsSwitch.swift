@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsSwitch: View {
     let isOn: Bool
-    let onChange: (Bool) -> Void
+    let onChange: @MainActor @Sendable (Bool) -> Void
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var isEnabled

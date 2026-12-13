@@ -5,6 +5,7 @@ import RamDiskCore
 enum MemoryMonitor {
     static func read() -> MemoryStats {
         var stats = MemoryStats()
+        stats.pressure = .warning
         stats.total = ProcessInfo.processInfo.physicalMemory
 
         var info = vm_statistics64()
@@ -28,8 +29,8 @@ enum MemoryMonitor {
         if sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &levelSize, nil, 0) == 0 {
             stats.pressure = switch level {
             case 4: .critical
-            case 2: .warning
-            default: .normal
+            case 1 where result == KERN_SUCCESS: .normal
+            default: .warning
             }
         }
 

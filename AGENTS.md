@@ -21,7 +21,9 @@ A macOS menu bar app that creates a RAM disk and lets coding agents work on it. 
 - `RamDiskKit/RamDiskCore`: models, the XPC protocol, `HelperConnection`, and the suggestion logic. The app and the helper share it.
 - `RamDiskKit/RamDiskEngine`: `HelperCore` (the actor that owns the disk state), `DiskManager` (`hdiutil` and `diskutil`), `UsageScanner`, `MemoryMonitor`, `AgentIntegrations`, `Workspaces`, and `MCPServer`.
 - The app registers the helper with `SMAppService.agent` and talks to it through the Mach service `com.optimalapps.RamDisk.agent`. No administrator password is necessary, because `hdiutil attach ram://` runs as the user.
-- The helper stores `config.json`, the `bin/ramdisk` link, and the optional `Snapshot/` copy in `~/Library/Application Support/RamDisk`. Agent configurations point at the `bin/ramdisk` link.
+- The helper stores `config.json`, `bin/ramdisk`, `Snapshot/`, `TaskLogs/`, and `Overflow/` in `~/Library/Application Support/RamDisk`. Agent configurations point at the `bin/ramdisk` link.
+- The CLI and MCP server send workspace requests through the helper actor. Workspace estimates survive restarts and snapshots. New requests fall back to private SSD storage when the helper, disk, or memory budget is unavailable. `ramdisk capture` also handles mid-stream overflow.
+- T3 Code owns its shared MCP configuration. `AgentIntegrations` reads it. Only an explicit `RAMDISK_T3_TASK_LOGS=1` on the registered server enables temporary APFS volumes for new Antigravity task folders. Keep existing folders and all durable provider state on disk.
 - Volume layout: `agents/<claude|codex|t3code|opencode>/<workspace>`, `builds/`, `caches/`, `tmp/`. `UsageCategory.relativePath` is the source of this layout.
 
 ## Rules
@@ -29,8 +31,8 @@ A macOS menu bar app that creates a RAM disk and lets coding agents work on it. 
 - Keep the App Sandbox off. macOS rejects a launch agent without a sandbox from a sandboxed app, and a sandboxed helper cannot run `hdiutil`.
 - macOS binds an agent label to the first app path that registers it, and a later registration from a different path does not change it. Thus a Debug build has its own bundle ID (`com.optimalapps.RamDisk.debug`), label, and support folder (`RamDisk-Debug`). Run a Release build only from `/Applications`. If a label points at a deleted path, `sfltool resetbtm` clears all background item records.
 - The app binary is `RamDisk` and the helper is `ramdisk-helper`. Do not name the helper `ramdisk`: the two names collide on a case-insensitive disk.
-- macOS frees the memory of a RAM disk only at eject. Deleted files keep their memory. `HelperCommand.reclaimMemory` copies the files to the SSD, makes a new disk, and copies them back.
+- The RAM disk can retain pages after files are deleted. `HelperCommand.reclaimMemory` saves a verified copy, makes a new disk, and restores the files. Keep the restoration marker until setup and recovery finish. Detach only after all child volumes have been saved and retired.
 - The bar width is `DotBar.defaultColumns` cells of `DotBar.pitch` points. The panel width comes from these two values, so the shader cells stay square.
 - `AgentIntegrations` edits the user's agent configuration files. Test it only with a temporary home folder.
 - Only the user mounts the disk: the app, `ramdisk mount`, or "Mount at Login" when the app launches. The MCP server and `ramdisk workspace` never mount it, so an ejected disk stays ejected.
-- The launch agent has `RunAtLoad` off, and launchd starts the helper on demand. Quit ejects the disk and unregisters the helper.
+- The launch agent has `RunAtLoad` off, and launchd starts the helper on demand. Quit ejects the disk and unregisters the helper. A failed save or busy volume cancels Quit.

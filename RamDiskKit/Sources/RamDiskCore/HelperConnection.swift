@@ -36,6 +36,19 @@ public final class HelperConnection: @unchecked Sendable {
         }
     }
 
+    public func workspace(_ request: WorkspaceRequest) async throws -> String {
+        let payload = try JSONEncoder().encode(request)
+        return try await send { proxy, finish in
+            proxy.workspace(payload) { value, error in
+                if let value {
+                    finish(.success(value))
+                } else {
+                    finish(.failure(HelperConnectionError.commandFailed(error ?? "Workspace unavailable.")))
+                }
+            }
+        }
+    }
+
     public func invalidate() {
         lock.withLock {
             connection?.invalidate()

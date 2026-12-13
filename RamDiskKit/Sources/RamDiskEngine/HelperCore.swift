@@ -26,19 +26,23 @@ final class StatusBox: @unchecked Sendable {
 }
 
 public actor HelperCore {
-    private static let snapshotExclusions = DiskManager.reservedNames.sorted()
-
     let box = StatusBox()
     private var status = HelperStatus()
     private let support: URL
     private let binaryPath: String
     private let integrations: AgentIntegrations
+    private var agentChangeDates: [URL: Date]?
+    private var workspaces: WorkspaceAllocator
+    private var taskLogs: TaskLogCache
+    private let ejectGuard = EjectGuard()
+    private var handlesTaskLogs = false
     private var activeName: String?
     private var backingProcess: pid_t?
     private var lastScan = Date.distantPast
     private var usedAtLastScan: UInt64 = 0
     private var lastMaintenance = Date()
     private var lastSnapshot = Date()
+    private var restoreIncomplete = false
     private var ticks = 0
     private var hasConfiguration = false
 
@@ -46,20 +50,30 @@ public actor HelperCore {
         let home = FileManager.default.homeDirectoryForCurrentUser
         support = home.appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)")
         self.binaryPath = binaryPath
+        workspaces = WorkspaceAllocator(support: support)
+        taskLogs = TaskLogCache(home: home, support: support)
         integrations = AgentIntegrations(home: home, command: support.appendingPathComponent("bin/ramdisk").path)
     }
 
     // MARK: - Lifecycle
 
     public func start() {
-        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try? PrivateDirectory.ensure(support.path)
+        if PrivateDirectory.isDirectory(support.path) { chmod(support.path, 0o700) }
         linkBinary()
         hasConfiguration = loadConfiguration()
         status.helperBuild = RamDiskConstants.buildStamp(ofExecutableAt: binaryPath)
         status.helperPath = binaryPath
-        activeName = DiskManager.mounted(name: status.configuration.volumeName) != nil ? status.configuration.volumeName : nil
-        status.agents = integrations.statuses()
+        if let name = try? String(contentsOf: mountedNameURL, encoding: .utf8), DiskManager.mounted(name: name) != nil {
+            activeName = name
+        }
+        refreshAgents()
         refresh()
+        do {
+            try taskLogs.recover(root: status.disk.mountPath)
+        } catch {
+            status.lastError = error.localizedDescription
+        }
         publish()
 
         Task {
@@ -71,6 +85,9 @@ public actor HelperCore {
     }
 
     public func shutdown() {
+        if let root = status.disk.mountPath {
+            try? taskLogs.drain(root: root)
+        }
         if status.configuration.keepContents, status.disk.isMounted {
             saveSnapshot()
         }
@@ -79,10 +96,8 @@ public actor HelperCore {
     private func tick() {
         ticks += 1
         refresh()
-        if ticks % 5 == 0 {
-            status.agents = integrations.statuses()
-        }
-        if status.disk.isMounted {
+        if ticks % 5 == 0 { refreshAgents() }
+        if status.disk.isMounted, !restoreIncomplete {
             let isWatched = box.secondsSincePoll < 6
             let age = Date().timeIntervalSince(lastScan)
             // A large change since the last scan would show as system space, so a watched disk scans again soon.
@@ -95,8 +110,26 @@ public actor HelperCore {
         publish()
     }
 
+    private func refreshAgents() {
+        let dates = integrations.changeDates
+        guard dates != agentChangeDates else { return }
+        agentChangeDates = dates
+        status.agents = integrations.statuses()
+        handlesTaskLogs = integrations.handlesT3TaskLogs
+    }
+
     private func runMaintenance() {
         let now = Date()
+        if let root = status.disk.mountPath, handlesTaskLogs || taskLogs.count > 0 {
+            let memory = status.memory
+            let shouldSpill = memory.pressure != .normal || memory.total - memory.used < min(2 << 30, memory.total / 12)
+                || status.disk.free < status.disk.capacity / 5
+            do {
+                try taskLogs.update(root: root, enabled: handlesTaskLogs, budget: workspaceBudget(), shouldSpill: shouldSpill)
+            } catch {
+                status.lastError = error.localizedDescription
+            }
+        }
         if now.timeIntervalSince(lastMaintenance) > 600 {
             lastMaintenance = now
             let hours = status.configuration.workspaceRetentionHours
@@ -105,14 +138,22 @@ public actor HelperCore {
             }
         }
         if status.configuration.keepContents, now.timeIntervalSince(lastSnapshot) > 600 {
-            saveSnapshot()
+            if let failure = saveSnapshot() { status.lastError = failure }
         }
     }
 
     // MARK: - Commands
 
+    func workspace(_ request: WorkspaceRequest) throws -> String {
+        refresh()
+        defer { publish() }
+        return try workspaces.perform(request, disk: restoreIncomplete ? DiskState() : status.disk,
+                                      memory: status.memory, additionalReservation: taskReservation)
+    }
+
     func handle(_ command: HelperCommand) -> String? {
         box.isCancelRequested = false
+        refresh()
         defer {
             status.activity = .idle
             publish()
@@ -138,7 +179,7 @@ public actor HelperCore {
         case .clear(let category):
             return clear(category)
         case .setAgentConnected(let kind, let connected):
-            defer { status.agents = integrations.statuses() }
+            defer { refreshAgents() }
             do {
                 try integrations.setConnected(kind, connected)
                 return nil
@@ -159,8 +200,9 @@ public actor HelperCore {
             status.lastError = nil
             return nil
         case .quit:
+            if let failure = drainTaskLogs() { return failure }
             // launchd starts the new build at the next XPC call. The RAM disk stays mounted.
-            shutdown()
+            if status.configuration.keepContents, status.disk.isMounted, let failure = saveSnapshot() { return failure }
             Task {
                 try? await Task.sleep(for: .milliseconds(100))
                 exit(0)
@@ -169,106 +211,102 @@ public actor HelperCore {
         }
     }
 
+    private var snapshot: Snapshot { Snapshot(url: support.appendingPathComponent("Snapshot")) }
+    private var reclaimCopy: Snapshot { Snapshot(url: support.appendingPathComponent("Reclaim")) }
+    private var mountedNameURL: URL { support.appendingPathComponent("MountedName") }
+
     private func createDisk() -> String? {
+        guard !status.disk.isMounted else { return restoreIncomplete ? "The restore is incomplete." : nil }
         let configuration = status.configuration
         status.activity = .creating
         publish()
         do {
+            try saveConfiguration(configuration)
             let disk = try DiskManager.create(name: configuration.volumeName, sizeBytes: configuration.sizeBytes)
             activeName = configuration.volumeName
-            if configuration.keepContents, hasSnapshot {
-                status.activity = .restoringSnapshot
-                publish()
-                _ = copyTree(from: snapshotURL.path, to: disk.path, deletesExtraFiles: false)
+            let recovery = reclaimCopy.exists ? reclaimCopy : snapshot
+            let restore = recovery.exists && (recovery.url == reclaimCopy.url || configuration.keepContents)
+            do {
+                try configuration.volumeName.write(to: mountedNameURL, atomically: true, encoding: .utf8)
+                if restore {
+                    status.activity = .restoringSnapshot
+                    publish()
+                    try recovery.restore(to: disk.path)
+                }
+                try FileManager.default.removeItem(atPath: disk.path + "/" + DiskManager.restoringName)
+            } catch {
+                try? DiskManager.eject(name: configuration.volumeName, force: false)
+                refresh()
+                return error.localizedDescription + (restore ? " The original copy is at \(recovery.url.path)." : "")
             }
-            saveConfiguration()
+            if restore, recovery.url == reclaimCopy.url {
+                try FileManager.default.removeItem(at: recovery.url)
+            }
             refresh()
             scan(isVisible: false)
             return nil
         } catch {
+            refresh()
             return error.localizedDescription
         }
     }
 
-    private func eject(force: Bool) -> String? {
+    private func eject(force: Bool, reclaim: Bool = false) -> String? {
         guard let name = activeName else { return DiskError.notMounted.localizedDescription }
-        if status.configuration.keepContents, let failure = saveSnapshot() {
+        if restoreIncomplete && reclaim { return "Finish restoring the backup before reclaiming memory." }
+        if let failure = drainTaskLogs() { return failure }
+        let needsCopy = !restoreIncomplete && (status.configuration.keepContents || reclaim)
+        let temporaryCopy = reclaim && !status.configuration.keepContents
+        if temporaryCopy && reclaimCopy.exists {
+            return "A previous recovery copy is at \(reclaimCopy.url.path)."
+        }
+        let destination = temporaryCopy ? reclaimCopy : snapshot
+        if needsCopy, let failure = saveSnapshot(to: destination) {
             return failure
         }
         status.activity = .ejecting
         publish()
+        var frozen: RAMVolume?
         do {
-            try DiskManager.eject(name: name, force: force)
+            if needsCopy, let root = status.disk.mountPath {
+                guard let volume = try RAMVolume.all(root: root).first(where: { $0.device == status.disk.device }) else {
+                    throw DiskError.notMounted
+                }
+                try volume.finishSaving(root: root, snapshot: destination)
+                frozen = volume
+            }
+            try DiskManager.eject(name: name, force: force && !needsCopy)
+            try? FileManager.default.removeItem(at: mountedNameURL)
             activeName = nil
             backingProcess = nil
             refresh()
             return nil
         } catch {
+            if let frozen, let root = status.disk.mountPath { try? frozen.makeWritable(root: root) }
+            if temporaryCopy, DiskManager.mounted(name: name) != nil {
+                try? FileManager.default.removeItem(at: reclaimCopy.url)
+            }
             return error.localizedDescription
         }
     }
 
-    /// macOS frees the memory of a RAM disk only at eject. This copies the files to the SSD, makes a new disk, and copies them back.
     private func reclaimMemory() -> String? {
-        guard let name = activeName, let root = status.disk.mountPath else {
-            return DiskError.notMounted.localizedDescription
-        }
-        let holding = support.appendingPathComponent("Reclaim")
-        let available = (try? support.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage ?? 0
-        guard UInt64(max(available, 0)) > status.disk.used + DiskConfiguration.gigabyte else {
-            return "The SSD does not have the free space to hold the files during the reclaim."
-        }
+        if let failure = eject(force: false, reclaim: true) { return failure }
+        return createDisk()
+    }
 
-        status.activity = .savingSnapshot
-        publish()
-        try? FileManager.default.removeItem(at: holding)
-        if let failure = copyTree(from: root, to: holding.path, deletesExtraFiles: true) {
-            try? FileManager.default.removeItem(at: holding)
-            return failure
-        }
-
-        status.activity = .ejecting
-        publish()
+    private func drainTaskLogs() -> String? {
+        guard let root = status.disk.mountPath else { return nil }
         do {
-            try DiskManager.eject(name: name, force: false)
-        } catch {
-            try? FileManager.default.removeItem(at: holding)
-            return error.localizedDescription
-        }
-        activeName = nil
-        backingProcess = nil
-
-        status.activity = .creating
-        publish()
-        do {
-            let disk = try DiskManager.create(name: status.configuration.volumeName, sizeBytes: status.configuration.sizeBytes)
-            activeName = status.configuration.volumeName
-            status.activity = .restoringSnapshot
-            publish()
-            if let failure = copyTree(from: holding.path, to: disk.path, deletesExtraFiles: false) {
-                return "\(failure) The files are in \(holding.path)."
+            try taskLogs.drain(root: root)
+            let devices = try RAMVolume.mountedDevices(root: root)
+            guard devices.count == 1, devices[root] == status.disk.device else {
+                return "Another volume on the RAM disk is still mounted."
             }
-            try? FileManager.default.removeItem(at: holding)
-            refresh()
-            scan(isVisible: false)
             return nil
         } catch {
-            refresh()
-            return "\(error.localizedDescription) The files are in \(holding.path)."
+            return error.localizedDescription
         }
-    }
-
-    private func copyTree(from source: String, to destination: String, deletesExtraFiles: Bool) -> String? {
-        try? FileManager.default.createDirectory(atPath: destination, withIntermediateDirectories: true)
-        var arguments = ["-a"]
-        if deletesExtraFiles { arguments.append("--delete") }
-        for name in Self.snapshotExclusions {
-            arguments += ["--exclude", "/" + name]
-        }
-        arguments += [source + "/", destination + "/"]
-        let result = Shell.run("/usr/bin/rsync", arguments)
-        return result.succeeded ? nil : "The copy did not complete. \(result.message)"
     }
 
     private func setConfiguration(_ new: DiskConfiguration) -> String? {
@@ -277,17 +315,18 @@ public actor HelperCore {
         configuration.sizeBytes = DiskConfiguration.clampedSize(new.sizeBytes)
         configuration.diskAlertPercent = min(max(new.diskAlertPercent, 0), 99)
         configuration.workspaceRetentionHours = max(new.workspaceRetentionHours, 0)
-        if !configuration.keepContents, status.configuration.keepContents {
-            try? FileManager.default.removeItem(at: snapshotURL)
+        do {
+            try saveConfiguration(configuration)
+            status.configuration = configuration
+            status.hasSnapshot = snapshot.exists
+            return nil
+        } catch {
+            return error.localizedDescription
         }
-        status.configuration = configuration
-        status.hasSnapshot = hasSnapshot
-        saveConfiguration()
-        return nil
     }
 
     private func clear(_ category: UsageCategory) -> String? {
-        guard category.isClearable, let root = status.disk.mountPath else {
+        guard !restoreIncomplete, category.isClearable, let root = status.disk.mountPath else {
             return DiskError.notMounted.localizedDescription
         }
         let usedBefore = status.disk.used
@@ -320,10 +359,14 @@ public actor HelperCore {
 
     private func refresh() {
         status.memory = MemoryMonitor.read()
-        status.hasSnapshot = hasSnapshot
-        guard let name = activeName ?? Optional(status.configuration.volumeName),
-              let disk = DiskManager.mounted(name: name)
-        else {
+        status.hasSnapshot = snapshot.exists
+        let name = activeName ?? status.configuration.volumeName
+        let mounted = DiskManager.mounted(name: name)
+        if let mounted, backingProcess == nil || status.disk.device != mounted.device {
+            backingProcess = DiskManager.backingProcess(mountPath: mounted.path)
+        }
+        guard let disk = mounted, backingProcess != nil else {
+            restoreIncomplete = false
             activeName = nil
             backingProcess = nil
             status.disk = DiskState()
@@ -331,9 +374,7 @@ public actor HelperCore {
             return
         }
         activeName = name
-        if backingProcess == nil {
-            backingProcess = DiskManager.backingProcess(mountPath: disk.path)
-        }
+        restoreIncomplete = FileManager.default.fileExists(atPath: disk.path + "/" + DiskManager.restoringName)
         status.disk.memoryHeld = backingProcess.flatMap(DiskManager.memoryFootprint) ?? disk.used
         status.disk.isMounted = true
         status.disk.mountPath = disk.path
@@ -358,6 +399,10 @@ public actor HelperCore {
         )
         guard let result else { return }
         status.disk.categories = result
+        for path in taskLogs.paths {
+            status.disk[.t3Code].bytes += UsageScanner.size(of: URL(fileURLWithPath: path)) ?? 0
+            status.disk[.t3Code].itemCount += 1
+        }
         applySystemUsage()
         lastScan = Date()
         usedAtLastScan = status.disk.used
@@ -372,30 +417,47 @@ public actor HelperCore {
         )
     }
 
+    private var taskReservation: UInt64 { UInt64(taskLogs.count) * WorkspaceAllocator.defaultRequest }
+
+    private func workspaceBudget() -> UInt64 {
+        guard !restoreIncomplete, !status.activity.isBusy else { return 0 }
+        return workspaces.budget(disk: status.disk, memory: status.memory, additionalReservation: taskReservation)
+    }
+
     private func publish() {
+        var protected = taskLogs.protectedDevices
+        if status.activity != .ejecting, status.configuration.keepContents || !protected.isEmpty,
+           let device = status.disk.device, let path = status.disk.mountPath {
+            protected[device] = path
+        }
+        ejectGuard.protect(protected)
+        status.workspaceBudget = workspaceBudget()
+        status.taskLogRoutingEnabled = handlesTaskLogs
+        status.taskLogVolumes = taskLogs.count
         box.set(status)
     }
 
     // MARK: - Snapshot
 
-    private var snapshotURL: URL { support.appendingPathComponent("Snapshot") }
-
-    private var hasSnapshot: Bool {
-        ((try? FileManager.default.contentsOfDirectory(atPath: snapshotURL.path)) ?? []).isEmpty == false
-    }
-
     @discardableResult
-    private func saveSnapshot() -> String? {
-        guard let root = status.disk.mountPath else { return nil }
+    private func saveSnapshot(to destination: Snapshot? = nil) -> String? {
+        guard let root = status.disk.mountPath, let name = activeName,
+              DiskManager.mounted(name: name)?.device == status.disk.device else { return DiskError.notMounted.localizedDescription }
+        guard !restoreIncomplete else { return "The restore is incomplete. The saved copy is unchanged." }
         let previous = status.activity
         status.activity = .savingSnapshot
         publish()
         defer {
             status.activity = previous
-            status.hasSnapshot = hasSnapshot
+            status.hasSnapshot = snapshot.exists
             lastSnapshot = Date()
         }
-        return copyTree(from: root, to: snapshotURL.path, deletesExtraFiles: true)
+        do {
+            try (destination ?? snapshot).save(from: root)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     // MARK: - Files
@@ -410,10 +472,11 @@ public actor HelperCore {
         return true
     }
 
-    private func saveConfiguration() {
+    private func saveConfiguration(_ configuration: DiskConfiguration) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? encoder.encode(status.configuration).write(to: configurationURL, options: .atomic)
+        try encoder.encode(configuration).write(to: configurationURL, options: .atomic)
+        hasConfiguration = true
     }
 
     /// The helper also starts again after an app update. Only the first start after a boot mounts the disk, so a disk that the user ejected stays ejected.

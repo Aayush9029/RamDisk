@@ -198,14 +198,55 @@ private func write(_ bytes: Int, to url: URL) throws {
         #expect(Workspaces.removeIdle(root: root.path, olderThan: 3600) == 1)
         #expect(Workspaces.list(root: root.path).map(\.path) == [recent])
     }
+
+    @Test func linkedOwnerCannotRedirectCreatesOrDeletesToSource() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let agents = root.appendingPathComponent("agents")
+        let file = source.appendingPathComponent("files-123abc/source.swift")
+        try write(100, to: file)
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: false)
+        let link = agents.appendingPathComponent("codex")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        #expect(throws: WorkspaceError.self) { try Workspaces.create(root: root.path, owner: "codex", name: nil) }
+        #expect(throws: WorkspaceError.self) { try Workspaces.remove(root: root.path, path: link.path + "/files-123abc") }
+        #expect(!UsageScanner.items(root: root.path).contains { $0.category == .codex })
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func concurrentReservationsAndMemoryPressureSpillUntilSpaceReturns() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var allocator = WorkspaceAllocator(support: root.appendingPathComponent("Support"))
+        var disk = DiskState()
+        disk.isMounted = true
+        disk.mountPath = root.path
+        disk.capacity = 1 << 30
+        var memory = MemoryStats()
+        memory.total = 16 << 30
+        let request = WorkspaceRequest.create(owner: "t3code", name: "test", expectedBytes: 600 << 20)
+        let first = try allocator.perform(request, disk: disk, memory: memory)
+        #expect(first.hasPrefix(root.path + "/agents/"))
+        allocator = WorkspaceAllocator(support: root.appendingPathComponent("Support"))
+        let second = try allocator.perform(request, disk: disk, memory: memory)
+        #expect(second.contains("/Overflow/"))
+        _ = try allocator.perform(.remove(path: first), disk: disk, memory: memory)
+        memory.pressure = .warning
+        #expect(try allocator.perform(request, disk: disk, memory: memory).contains("/Overflow/"))
+        memory.pressure = .normal
+        #expect(try allocator.perform(request, disk: disk, memory: memory).hasPrefix(root.path + "/agents/"))
+    }
 }
 
 private actor FakeBackend: HelperBackend {
     var root: String?
     let mountRoot: String
+    var allocator: WorkspaceAllocator
     var commands: [HelperCommand] = []
 
     init(mountRoot: String, mounted: Bool) {
+        allocator = WorkspaceAllocator(support: URL(fileURLWithPath: mountRoot).appendingPathComponent("Support"))
         self.mountRoot = mountRoot
         root = mounted ? mountRoot : nil
     }
@@ -215,7 +256,13 @@ private actor FakeBackend: HelperBackend {
         status.disk.isMounted = root != nil
         status.disk.mountPath = root
         status.disk.capacity = 1 << 30
+        status.memory.total = 16 << 30
         return status
+    }
+
+    func workspace(_ request: WorkspaceRequest) throws -> String {
+        let current = status()
+        return try allocator.perform(request, disk: current.disk, memory: current.memory)
     }
 
     func run(_ command: HelperCommand) {
@@ -241,9 +288,12 @@ private actor FakeBackend: HelperBackend {
         let server = MCPServer(backend: backend, environment: [:])
 
         let created = await call(server, "tools/call", ["name": "ramdisk_create_workspace", "arguments": ["name": "api tests"]])
-        #expect((created?["result"] as? [String: Any])?["isError"] as? Bool == true)
+        let path = try #require(text(created))
+        #expect(path.hasPrefix(root.path + "/Support/Overflow/agents/other/"))
+        try write(1024, to: URL(fileURLWithPath: path).appendingPathComponent("scratch"))
+        _ = await call(server, "tools/call", ["name": "ramdisk_remove_workspace", "arguments": ["path": path]])
+        #expect(!FileManager.default.fileExists(atPath: path))
         #expect(await backend.commands.isEmpty)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
     @Test func createWorkspaceUsesTheClientFolder() async throws {
@@ -286,6 +336,67 @@ private actor FakeBackend: HelperBackend {
         #expect((outside?["result"] as? [String: Any])?["isError"] as? Bool == true)
         let tools = await call(server, "tools/list")
         #expect(((tools?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count == 4)
+    }
+}
+
+@Suite struct SnapshotTests {
+    @Test func taskFilesCreatedDuringEjectSurviveAlongsideUncontestedLogs() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let snapshot = Snapshot(url: root.appendingPathComponent("Saved"))
+        let path = root.appendingPathComponent("tasks")
+        try write(10, to: snapshot.url.appendingPathComponent("task-1.log"))
+        try write(20, to: snapshot.url.appendingPathComponent("task-2.log"))
+        try write(30, to: path.appendingPathComponent("task-2.log"))
+        #expect(throws: Snapshot.Failure.self) { try TaskLogCache.publish(snapshot, at: path.path) }
+        #expect(try Data(contentsOf: path.appendingPathComponent("task-1.log")).count == 10)
+        #expect(try Data(contentsOf: path.appendingPathComponent("task-2.log")).count == 30)
+        #expect(try Data(contentsOf: snapshot.url.appendingPathComponent("task-2.log")).count == 20)
+    }
+
+    @Test func restoredWorkspacesStillReserveTheirPeakSize() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = root.appendingPathComponent("Original")
+        let restored = root.appendingPathComponent("Restored")
+        for folder in [original, restored] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        _ = try Workspaces.create(root: original.path, owner: "t3code", name: "agent", expectedBytes: 600 << 20)
+        let snapshot = Snapshot(url: root.appendingPathComponent("Snapshot"))
+        try snapshot.save(from: original.path)
+        try snapshot.restore(to: restored.path)
+        var disk = DiskState()
+        disk.isMounted = true
+        disk.capacity = 1 << 30
+        disk.mountPath = restored.path
+        var memory = MemoryStats()
+        memory.total = 16 << 30
+        var allocator = WorkspaceAllocator(support: root)
+        let path = try allocator.perform(.create(owner: "t3code", name: "next", expectedBytes: 400 << 20),
+                                         disk: disk, memory: memory)
+        #expect(path.hasPrefix(root.path + "/Overflow/"))
+    }
+
+    @Test func failedSaveKeepsLastVerifiedCopyIncludingSameSizeRewrites() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = root.appendingPathComponent("Volume")
+        let file = disk.appendingPathComponent("agents/t3code/log/output")
+        try write(6, to: file)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        let snapshot = Snapshot(url: root.appendingPathComponent("Snapshot"))
+        try snapshot.save(from: disk.path)
+        let latest = Data("latest".utf8)
+        try latest.write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        try snapshot.save(from: disk.path)
+        try FileManager.default.removeItem(at: disk)
+        #expect(throws: Snapshot.Failure.self) { try snapshot.save(from: disk.path) }
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: false)
+        try snapshot.restore(to: disk.path)
+        #expect(try Data(contentsOf: file) == latest)
     }
 }
 

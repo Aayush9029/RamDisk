@@ -19,6 +19,7 @@ enum Shell {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]) { _, system in system }
         let output = Pipe()
         let error = Pipe()
         process.standardOutput = output

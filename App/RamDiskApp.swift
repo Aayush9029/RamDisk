@@ -66,8 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
-            await model.shutDown()
-            sender.reply(toApplicationShouldTerminate: true)
+            let canQuit = await model.shutDown()
+            sender.reply(toApplicationShouldTerminate: canQuit)
+            if !canQuit { statusItemController?.showPanel() }
         }
         return .terminateLater
     }

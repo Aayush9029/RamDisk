@@ -4,27 +4,26 @@ import RamDiskCore
 public protocol HelperBackend: Sendable {
     func status() async throws -> HelperStatus
     func run(_ command: HelperCommand) async throws
+    func workspace(_ request: WorkspaceRequest) async throws -> String
 }
 
 extension HelperConnection: HelperBackend {}
 
 public enum MountError: LocalizedError {
     case timedOut
-    case notMounted
 
     public var errorDescription: String? {
-        switch self {
-        case .timedOut: "The RAM disk did not mount. Open the RamDisk app and create the disk."
-        case .notMounted: "The RAM disk is not mounted. Use the normal disk. Only the user mounts the RAM disk, in the RamDisk app or with `ramdisk mount`."
-        }
+        "The RAM disk did not mount. Open the RamDisk app and create the disk."
     }
 }
 
 extension HelperBackend {
-    /// Agents use only a disk that the user mounted. A disk that the user ejected stays ejected.
-    public func mountedRoot() async throws -> String {
-        guard let path = try await status().disk.mountPath else { throw MountError.notMounted }
-        return path
+    func route(_ request: WorkspaceRequest) async throws -> String {
+        do {
+            return try await workspace(request)
+        } catch HelperConnectionError.unreachable {
+            return try WorkspaceAllocator.onDisk(request)
+        }
     }
 
     /// Mounts the disk when it is not mounted, and returns the mount path.
@@ -42,12 +41,14 @@ extension HelperBackend {
 /// A Model Context Protocol server on stdio: one JSON-RPC message for each line.
 public struct MCPServer: Sendable {
     static let instructions = """
-    RamDisk gives this Mac a disk that lives in memory. Use it for files that are cheap to make again: build output, \
-    dependency caches, temporary clones, and scratch files of subagents. Reads and writes there do not touch the SSD.
-
-    If the disk is not mounted, use the normal disk. Only the user mounts the RAM disk. Call ramdisk_create_workspace to get a directory, and work in that directory. The disk loses its contents at eject \
-    or restart, so keep source code and results that matter on the normal disk. Call ramdisk_remove_workspace when the \
-    work is done. Call ramdisk_status before a large write to see the free space.
+    Use ramdisk_create_workspace for disposable agent scratch such as bounded command logs, temporary files, \
+    and reproducible caches. Give expectedBytes for the peak size. Use the returned absolute path. \
+    A new workspace falls back to the normal disk when RAM is unavailable or low. A file already open cannot spill. \
+    Keep source, clones, worktrees, databases, credentials, transcripts, deliverables and large or unbounded builds \
+    on normal storage. Never move an existing directory or set a global temporary directory. Bound noisy command output \
+    by bytes before it enters a task log. Pipe long output to "$HOME/Library/Application Support/RamDisk/bin/ramdisk" \
+    capture to spill it to disk mid-stream. Remove only your own workspace with ramdisk_remove_workspace after use. \
+    Never mount or eject the disk.
     """
 
     let backend: any HelperBackend
@@ -82,7 +83,7 @@ public struct MCPServer: Sendable {
             return result(id, [
                 "protocolVersion": parameters["protocolVersion"] as? String ?? "2025-06-18",
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": RamDiskConstants.mcpServerName, "title": "RamDisk", "version": "1.0.0"],
+                "serverInfo": ["name": RamDiskConstants.mcpServerName, "title": "RamDisk", "version": "1.1.0"],
                 "instructions": Self.instructions,
             ])
         case "ping":
@@ -115,13 +116,16 @@ public struct MCPServer: Sendable {
         tool("ramdisk_status", "Reports the RAM disk mount path, capacity, free space, and the memory pressure of the Mac."),
         tool(
             "ramdisk_create_workspace",
-            "Creates an empty directory on the RAM disk and returns its absolute path. Fails when the disk is not mounted.",
-            properties: ["name": ["type": "string", "description": "A short label for the directory, for example the task or repository name."]]
+            "Returns a private absolute path for disposable outputs, using disk if RAM cannot safely fit the request.",
+            properties: [
+                "name": ["type": "string", "description": "A short label for this task."],
+                "expectedBytes": ["type": "integer", "minimum": 1, "description": "Peak space needed in bytes. Defaults to 256 MiB."],
+            ]
         ),
-        tool("ramdisk_list_workspaces", "Lists the workspace directories on the RAM disk, newest first."),
+        tool("ramdisk_list_workspaces", "Lists RAM and overflow workspaces, newest first."),
         tool(
             "ramdisk_remove_workspace",
-            "Deletes one workspace directory and its contents from the RAM disk.",
+            "Deletes one agent workspace and its contents from RAM or disk.",
             properties: ["path": ["type": "string", "description": "The absolute path that ramdisk_create_workspace returned."]],
             required: ["path"]
         ),
@@ -141,26 +145,27 @@ public struct MCPServer: Sendable {
             let status = try await backend.status()
             return Self.json([
                 "mounted": status.disk.isMounted,
-                "path": status.disk.mountPath ?? NSNull(),
+                "path": status.disk.mountPath as Any? ?? NSNull(),
                 "capacityBytes": status.disk.capacity,
                 "freeBytes": status.disk.free,
                 "free": ByteFormat.string(status.disk.free),
+                "availableForWorkspaces": status.workspaceBudget ?? 0,
+                "taskLogRoutingEnabled": status.taskLogRoutingEnabled ?? false,
+                "taskLogVolumes": status.taskLogVolumes ?? 0,
                 "memoryPressure": status.memory.pressure.rawValue,
             ])
         case "ramdisk_create_workspace":
-            let root = try await backend.mountedRoot()
-            return try Workspaces.create(root: root, owner: owner.get(), name: arguments["name"] as? String)
+            var bytes: UInt64?
+            if let value = arguments["expectedBytes"] {
+                guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      let size = UInt64(number.stringValue), size > 0 else { throw WorkspaceError.invalidSize }
+                bytes = size
+            }
+            return try await backend.route(.create(owner: owner.get(), name: arguments["name"] as? String, expectedBytes: bytes))
         case "ramdisk_list_workspaces":
-            guard let root = try await backend.status().disk.mountPath else { return "[]" }
-            let formatter = ISO8601DateFormatter()
-            return Self.json(Workspaces.list(root: root).map {
-                ["path": $0.path, "owner": $0.owner, "modified": formatter.string(from: $0.modified)]
-            })
+            return try await backend.route(.list)
         case "ramdisk_remove_workspace":
-            guard let root = try await backend.status().disk.mountPath else { throw DiskError.notMounted }
-            let path = arguments["path"] as? String ?? ""
-            try Workspaces.remove(root: root, path: path)
-            return "Removed \(path)"
+            return try await backend.route(.remove(path: arguments["path"] as? String ?? ""))
         default:
             throw UnknownTool(name: name)
         }
@@ -168,7 +173,7 @@ public struct MCPServer: Sendable {
 
     /// T3 Code runs other agents, so its thread variable wins over the client name.
     static func ownerFolder(clientName: String?, environment: [String: String]) -> String {
-        if environment["T3CODE_THREAD_ID"] != nil { return AgentKind.t3Code.folderName }
+        if environment["T3CODE_THREAD_ID"] != nil || environment["RAMDISK_CLIENT"] == "t3code" { return AgentKind.t3Code.folderName }
         let name = (clientName ?? "").lowercased()
         if name.contains("claude") { return AgentKind.claudeCode.folderName }
         if name.contains("codex") { return AgentKind.codex.folderName }

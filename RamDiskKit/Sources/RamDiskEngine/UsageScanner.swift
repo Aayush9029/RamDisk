@@ -17,14 +17,18 @@ enum UsageScanner {
         for category in UsageCategory.allCases {
             guard let relative = category.relativePath else { continue }
             if category.agent == nil { claimed.insert(relative) }
-            for child in children(of: rootURL.appendingPathComponent(relative)) {
+            let directory = rootURL.appendingPathComponent(relative)
+            guard PrivateDirectory.contains(directory.path, under: root) else { continue }
+            for child in children(of: directory) {
                 items.append(Item(url: child, category: category))
             }
         }
 
         let agentFolders = Set(AgentKind.allCases.map(\.folderName))
-        for child in children(of: rootURL.appendingPathComponent("agents")) where !agentFolders.contains(child.lastPathComponent) {
-            items.append(Item(url: child, category: .other))
+        if PrivateDirectory.contains(root + "/agents", under: root) {
+            for child in children(of: rootURL.appendingPathComponent("agents")) where !agentFolders.contains(child.lastPathComponent) {
+                items.append(Item(url: child, category: .other))
+            }
         }
         let top = (try? manager.contentsOfDirectory(atPath: root)) ?? []
         for name in top where !claimed.contains(name) && !DiskManager.reservedNames.contains(name) {
@@ -62,6 +66,7 @@ enum UsageScanner {
     ) -> UInt64? {
         let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isDirectoryKey]
         var total = allocatedSize(url, keys: keys)
+        guard PrivateDirectory.isDirectory(url.path) else { return total }
         guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: [], errorHandler: { _, _ in true }) else {
             return total
         }

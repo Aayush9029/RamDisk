@@ -203,7 +203,7 @@ final class AppModel {
     func eject(force: Bool = false) {
         dismissError()
         Task {
-            if await !send(.eject(force: force)), !force {
+            if await !send(.eject(force: force)), !force, !status.configuration.keepContents {
                 offersForceEject = true
             }
         }
@@ -274,19 +274,20 @@ final class AppModel {
         NSApp.terminate(nil)
     }
 
-    /// Quit stops all of RamDisk: the disk ejects and the helper stops, so an agent cannot start it again.
-    func shutDown() async {
+    func shutDown() async -> Bool {
         pollTask?.cancel()
-        // The last poll can be 10 seconds old, and the CLI can mount the disk between polls.
-        let isMounted = (try? await helper.status())?.disk.isMounted ?? disk.isMounted
-        if isMounted {
-            do {
+        guard helper.registration() == .enabled || disk.isMounted else { return true }
+        do {
+            if try await helper.status().disk.isMounted {
                 try await helper.run(.eject(force: false))
-            } catch {
-                try? await helper.run(.eject(force: true))
             }
+            await helper.unregister()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            start()
+            return false
         }
-        await helper.unregister()
     }
 
     private func run(_ command: HelperCommand) {

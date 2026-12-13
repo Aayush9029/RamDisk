@@ -28,8 +28,9 @@ struct MountedDisk: Equatable {
 
 enum DiskManager {
     static let markerName = ".ramdisk"
+    static let restoringName = ".ramdisk-restoring"
     static let reservedNames: Set<String> = [
-        markerName, ".metadata_never_index", ".fseventsd", ".Trashes", ".Spotlight-V100",
+        markerName, restoringName, ".metadata_never_index", ".fseventsd", ".Trashes", ".Spotlight-V100",
         ".DS_Store", ".TemporaryItems", ".DocumentRevisions-V100",
     ]
 
@@ -37,9 +38,15 @@ enum DiskManager {
 
     static func mounted(name: String) -> MountedDisk? {
         let path = mountPath(for: name)
-        guard FileManager.default.fileExists(atPath: path + "/" + markerName) else { return nil }
+        var marker = stat()
+        guard name == DiskConfiguration.sanitizedName(name), PrivateDirectory.isDirectory(path),
+              lstat(path + "/" + markerName, &marker) == 0, marker.st_mode & S_IFMT == S_IFREG else { return nil }
         var info = statfs()
         guard statfs(path, &info) == 0 else { return nil }
+        let actualMount = withUnsafePointer(to: &info.f_mntonname) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+        guard actualMount == path else { return nil }
         let device = withUnsafePointer(to: &info.f_mntfromname) {
             $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
         }
@@ -80,16 +87,15 @@ enum DiskManager {
     }
 
     static func create(name: String, sizeBytes: UInt64) throws -> MountedDisk {
-        if let existing = mounted(name: name) { return existing }
         let path = mountPath(for: name)
-        if FileManager.default.fileExists(atPath: path) {
+        if name != DiskConfiguration.sanitizedName(name) || FileManager.default.fileExists(atPath: path) {
             throw DiskError.volumeNameInUse(name)
         }
 
         let sectors = sizeBytes / 512
         let attach = Shell.run("/usr/bin/hdiutil", ["attach", "-nomount", "ram://\(sectors)"])
         let device = attach.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard attach.succeeded, device.hasPrefix("/dev/") else {
+        guard attach.succeeded, device.wholeMatch(of: /\/dev\/disk[0-9]+/) != nil else {
             throw DiskError.attachFailed(attach.message)
         }
 
@@ -100,28 +106,40 @@ enum DiskManager {
         }
 
         let manager = FileManager.default
-        manager.createFile(atPath: path + "/" + markerName, contents: Data(device.utf8))
+        guard backingProcess(mountPath: path) != nil,
+              chmod(path, 0o700) == 0,
+              manager.createFile(atPath: path + "/" + restoringName, contents: nil),
+              manager.createFile(atPath: path + "/" + markerName, contents: Data(device.utf8)) else {
+            Shell.run("/usr/bin/hdiutil", ["detach", device])
+            throw DiskError.formatFailed("Could not verify the RAM disk at \(path).")
+        }
         // Spotlight and FSEvents logs cost CPU and space on a disk that holds only scratch files.
         manager.createFile(atPath: path + "/.metadata_never_index", contents: nil)
         try? manager.createDirectory(atPath: path + "/.fseventsd", withIntermediateDirectories: true)
         manager.createFile(atPath: path + "/.fseventsd/no_log", contents: nil)
-        createFolders(root: path)
-
         guard let disk = mounted(name: name) else {
+            Shell.run("/usr/bin/hdiutil", ["detach", device])
             throw DiskError.formatFailed("The volume did not mount at \(path).")
         }
+        createFolders(root: path)
         return disk
     }
 
     static func createFolders(root: String) {
+        try? PrivateDirectory.ensure(root + "/agents")
         for category in UsageCategory.allCases {
             guard let relative = category.relativePath else { continue }
-            try? FileManager.default.createDirectory(atPath: root + "/" + relative, withIntermediateDirectories: true)
+            if category.agent != nil, !PrivateDirectory.contains(root + "/agents", under: root) { continue }
+            try? PrivateDirectory.ensure(root + "/" + relative)
         }
     }
 
     static func eject(name: String, force: Bool) throws {
-        guard let disk = mounted(name: name) else { throw DiskError.notMounted }
+        guard let disk = mounted(name: name), backingProcess(mountPath: disk.path) != nil else { throw DiskError.notMounted }
+        let volumes = try RAMVolume.all(root: disk.path)
+        guard volumes.count == 1, volumes.first?.device == disk.device else {
+            throw DiskError.ejectFailed("An additional APFS volume still needs to be saved.")
+        }
         var arguments = ["detach", disk.path]
         if force { arguments.append("-force") }
         let result = Shell.run("/usr/bin/hdiutil", arguments)

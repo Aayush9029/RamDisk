@@ -34,6 +34,21 @@ public final class HelperListener: NSObject, NSXPCListenerDelegate, HelperXPCPro
         reply((try? JSONEncoder().encode(core.box.read())) ?? Data())
     }
 
+    public func workspace(_ request: Data, reply: @escaping @Sendable (String?, String?) -> Void) {
+        do {
+            let request = try JSONDecoder().decode(WorkspaceRequest.self, from: request)
+            Task {
+                do {
+                    reply(try await core.workspace(request), nil)
+                } catch {
+                    reply(nil, error.localizedDescription)
+                }
+            }
+        } catch {
+            reply(nil, error.localizedDescription)
+        }
+    }
+
     public func run(_ command: Data, reply: @escaping @Sendable (String?) -> Void) {
         guard let command = try? JSONDecoder().decode(HelperCommand.self, from: command) else {
             reply("The helper does not know this command. Update RamDisk.")

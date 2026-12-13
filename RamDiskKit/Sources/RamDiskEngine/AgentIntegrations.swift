@@ -23,20 +23,52 @@ public struct AgentIntegrations: Sendable {
         self.command = command
     }
 
+    var changeDates: [URL: Date] {
+        var dates: [URL: Date] = [:]
+        let files = claudeFiles() + [codexFile, t3Settings] + [openCodeFile()].compactMap { $0 }
+        for file in files {
+            dates[file] = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        }
+        for folder in [".t3", ".codex"] where exists(folder) {
+            dates[home.appendingPathComponent(folder)] = .distantPast
+        }
+        return dates
+    }
+
     public func statuses() -> [AgentStatus] {
         let claude = claudeStatus()
         let codex = codexStatus()
         let t3Installed = exists(".t3")
+        let direct = t3Server != nil
         let viaNames = [claude, codex].filter(\.isConnected).map(\.kind.displayName)
         let t3 = AgentStatus(
             kind: .t3Code,
             isInstalled: t3Installed,
-            isConnected: t3Installed && !viaNames.isEmpty,
-            detail: viaNames.isEmpty
+            isConnected: t3Installed && (direct || !viaNames.isEmpty),
+            detail: direct ? "Through T3 Code MCP" : viaNames.isEmpty
                 ? "Connect Claude Code or Codex. T3 Code runs both."
                 : "Through \(viaNames.joined(separator: " and "))"
         )
         return [claude, codex, t3, openCodeStatus()]
+    }
+
+    private var t3Settings: URL { home.appendingPathComponent(".t3/userdata/settings.json") }
+
+    private var t3Server: [String: Any]? {
+        guard let servers = readJSON(t3Settings)?["mcpServers"] as? [String: Any],
+              let server = servers[RamDiskConstants.mcpServerName] as? [String: Any],
+              server["enabled"] as? Bool != false,
+              let transport = server["transport"] as? [String: Any],
+              transport["type"] as? String == "stdio",
+              transport["command"] as? String == command,
+              transport["args"] as? [String] == ["mcp"] else { return nil }
+        return transport
+    }
+
+    var handlesT3TaskLogs: Bool {
+        (t3Server?["env"] as? [[String: Any]])?.contains {
+            $0["name"] as? String == "RAMDISK_T3_TASK_LOGS" && $0["value"] as? String == "1"
+        } == true
     }
 
     public func setConnected(_ kind: AgentKind, _ connected: Bool) throws {

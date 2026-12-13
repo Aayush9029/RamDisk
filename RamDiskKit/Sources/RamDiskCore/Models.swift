@@ -249,10 +249,19 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     public var lastError: String?
     public var lastFreed: FreedSpace?
     public var hasSnapshot = false
+    public var workspaceBudget: UInt64?
+    public var taskLogRoutingEnabled: Bool?
+    public var taskLogVolumes: Int?
     public var helperBuild = ""
     public var helperPath = ""
 
     public init() {}
+}
+
+public enum WorkspaceRequest: Codable, Sendable {
+    case create(owner: String, name: String?, expectedBytes: UInt64?)
+    case list
+    case remove(path: String)
 }
 
 public enum HelperCommand: Codable, Equatable, Sendable {
@@ -273,4 +282,5 @@ public enum HelperCommand: Codable, Equatable, Sendable {
 @objc public protocol HelperXPCProtocol {
     func status(reply: @escaping @Sendable (Data) -> Void)
     func run(_ command: Data, reply: @escaping @Sendable (String?) -> Void)
+    func workspace(_ request: Data, reply: @escaping @Sendable (String?, String?) -> Void)
 }
