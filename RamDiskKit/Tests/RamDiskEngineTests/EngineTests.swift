@@ -60,6 +60,25 @@ private func write(_ bytes: Int, to url: URL) throws {
 }
 
 @Suite struct AgentIntegrationTests {
+    @Test func runningClientsAndNewHelpersCanExchangeStatusAcrossAnUpgrade() throws {
+        var previous = HelperStatus()
+        previous.disk.categories.removeAll { $0.category == .antigravity }
+        previous.agents = [.init(kind: .codex, isInstalled: true, isConnected: true, detail: "")]
+        previous.workspaceBudget = 512 << 20
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        #expect(try decoder.decode(HelperStatusReply.self, from: encoder.encode(previous)).status == previous)
+
+        var current = previous
+        current.disk[.antigravity] = CategoryUsage(category: .antigravity, bytes: 4096, itemCount: 1)
+        current.agents.append(.init(kind: .antigravity, isInstalled: true, isConnected: true, detail: ""))
+        current.activity = .clearing(category: .antigravity, path: "tasks")
+        let response = try encoder.encode(HelperStatusReply(current))
+        previous.activity = .clearing(category: .other, path: "tasks")
+        #expect(try decoder.decode(HelperStatus.self, from: response) == previous)
+        #expect(try decoder.decode(HelperStatusReply.self, from: response).status == current)
+    }
+
     @Test func connectingCodexLeavesOtherServersWithTheSameNameAlone() throws {
         let home = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: home) }

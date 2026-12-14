@@ -31,7 +31,7 @@ public final class HelperListener: NSObject, NSXPCListenerDelegate, HelperXPCPro
     }
 
     public func status(reply: @escaping @Sendable (Data) -> Void) {
-        reply((try? JSONEncoder().encode(core.box.read())) ?? Data())
+        reply((try? JSONEncoder().encode(HelperStatusReply(core.box.read()))) ?? Data())
     }
 
     public func workspace(_ request: Data, reply: @escaping @Sendable (String?, String?) -> Void) {

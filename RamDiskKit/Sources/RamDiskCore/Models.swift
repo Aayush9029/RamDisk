@@ -263,6 +263,33 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     public init() {}
 }
 
+package struct HelperStatusReply: Codable {
+    private enum Keys: String, CodingKey { case current }
+    package let status: HelperStatus
+
+    package init(_ status: HelperStatus) {
+        self.status = status
+    }
+
+    package init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        status = try container.decodeIfPresent(HelperStatus.self, forKey: .current) ?? HelperStatus(from: decoder)
+    }
+
+    package func encode(to encoder: Encoder) throws {
+        // MCP processes can outlive an app update. The 1.1 decoder rejects unknown enum cases.
+        var legacy = status
+        legacy.agents.removeAll { $0.kind == .antigravity }
+        legacy.disk.categories.removeAll { $0.category == .antigravity }
+        if case .clearing(.antigravity, let path) = legacy.activity {
+            legacy.activity = .clearing(category: .other, path: path)
+        }
+        try legacy.encode(to: encoder)
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(status, forKey: .current)
+    }
+}
+
 public enum WorkspaceRequest: Codable, Sendable {
     case create(owner: String, name: String?, expectedBytes: UInt64?)
     case list

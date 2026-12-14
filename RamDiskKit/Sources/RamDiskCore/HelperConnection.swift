@@ -23,7 +23,7 @@ public final class HelperConnection: @unchecked Sendable {
         let data: Data = try await send { proxy, finish in
             proxy.status { finish(.success($0)) }
         }
-        return try JSONDecoder().decode(HelperStatus.self, from: data)
+        return try JSONDecoder().decode(HelperStatusReply.self, from: data).status
     }
 
     public func run(_ command: HelperCommand) async throws {

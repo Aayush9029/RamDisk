@@ -4,9 +4,11 @@ import { articles, type Article } from "./articles"
 
 const base = "https://aayush9029.github.io/RamDisk/"
 const repo = "https://github.com/Aayush9029/RamDisk"
-const download = repo + "/releases/download/v1.2.0/RamDisk-1.2.0.dmg"
 const out = join(import.meta.dir, "../docs")
 const read = (name: string) => readFileSync(join(import.meta.dir, name), "utf8").trim()
+const version = read("../project.yml").match(/MARKETING_VERSION:\s*"([0-9.]+)"/)?.[1]
+if (!version) throw Error("Missing app version in project.yml")
+const download = `${repo}/releases/download/v${version}/RamDisk-${version}.dmg`
 const write = (name: string, bytes: string) => writeFileSync(join(out, name), bytes + "\n")
 const esc = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 const arrow = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>'
@@ -32,7 +34,7 @@ function page(path: string, title: string, description: string, content: string,
     "@type": "CollectionPage", name: title, url, description
   } : {
     "@type": "SoftwareApplication", name: "RamDisk", url, description, operatingSystem: "macOS 26.0 or later",
-    applicationCategory: "UtilitiesApplication", softwareVersion: "1.2.0", downloadUrl: download,
+    applicationCategory: "UtilitiesApplication", softwareVersion: version, downloadUrl: download,
     screenshot: base + "assets/panel.webp", offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }
   }
   const html = `<!doctype html>

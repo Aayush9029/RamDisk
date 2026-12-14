@@ -54,6 +54,11 @@ public struct MCPServer: Sendable {
     let backend: any HelperBackend
     let environment: [String: String]
     private let owner = OwnerBox()
+    private static let appVersion: String = {
+        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return "development" }
+        let app = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+    }()
 
     public init(backend: any HelperBackend, environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.backend = backend
@@ -83,7 +88,7 @@ public struct MCPServer: Sendable {
             return result(id, [
                 "protocolVersion": parameters["protocolVersion"] as? String ?? "2025-06-18",
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": RamDiskConstants.mcpServerName, "title": "RamDisk", "version": "1.2.0"],
+                "serverInfo": ["name": RamDiskConstants.mcpServerName, "title": "RamDisk", "version": Self.appVersion],
                 "instructions": Self.instructions,
             ])
         case "ping":
