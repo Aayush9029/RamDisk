@@ -160,6 +160,20 @@ private struct StatusLine: View {
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.green)
             label("Freed \(ByteFormat.string(freed.bytes)).")
+        } else if let budget = model.status.workspaceBudget {
+            if budget == 0 {
+                Image(systemName: "externaldrive.fill")
+                    .foregroundStyle(.orange)
+                label(model.status.memory.pressure == .normal
+                      ? "New workspaces use the SSD until space is available."
+                      : "Memory pressure is high. New workspaces use the SSD.")
+            } else {
+                Image(systemName: "memorychip")
+                    .foregroundStyle(.secondary)
+                Text("\(ByteFormat.string(budget)) available for new workspaces")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

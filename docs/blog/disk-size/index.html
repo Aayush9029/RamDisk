@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Is 4, 6 or 12 GB enough for several agents? · RamDisk</title>
+  <meta name="description" content="Estimate peak files per job and recognize the point where a larger disk stops helping.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="canonical" href="https://aayush9029.github.io/RamDisk/blog/disk-size/">
+  <link rel="icon" href="../../assets/ramdisk.png">
+  <link rel="apple-touch-icon" href="../../assets/ramdisk.png">
+  <link rel="alternate" type="application/rss+xml" title="RamDisk guides" href="../../feed.xml">
+  <meta property="og:title" content="Is 4, 6 or 12 GB enough for several agents? · RamDisk">
+  <meta property="og:description" content="Estimate peak files per job and recognize the point where a larger disk stops helping.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="RamDisk">
+  <meta property="og:url" content="https://aayush9029.github.io/RamDisk/blog/disk-size/">
+  <meta property="og:image" content="https://aayush9029.github.io/RamDisk/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RamDisk for Mac showing sample disk use by coding agent">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../../assets/styles.css">
+  <script defer src="../../assets/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"Is 4, 6 or 12 GB enough for several agents?","description":"Estimate peak files per job and recognize the point where a larger disk stops helping.","url":"https://aayush9029.github.io/RamDisk/blog/disk-size/","datePublished":"2026-12-13","author":{"@type":"Person","name":"Aayush Pokharel","url":"https://github.com/Aayush9029"},"image":"https://aayush9029.github.io/RamDisk/assets/share.jpg"}</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <nav aria-label="Main">
+      <a class="wide" href="../../#features">Features</a>
+      <a class="wide" href="../../#size">Sizing</a>
+      <a href="../../blog/">Guides</a>
+      <a href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg">Download<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main id="main">
+    <article>
+      <a class="back text-link" href="../../blog/">← All guides</a>
+      <h1>Is 4, 6 or 12 GB enough for several agents?</h1>
+      <div class="byline">Aayush Pokharel<span>·</span><time datetime="2026-12-13">December 13, 2026</time></div>
+      <p>Four chat sessions that mainly read files can use almost no scratch space. A single compiler log can be larger than all four sessions combined. The useful number is the largest collection of temporary files that has to exist at the same time.</p>
+    <h2>Start with one eighth of memory</h2>
+    <p>RamDisk suggests one eighth of your Mac’s memory, rounded down to a whole GB, with a minimum suggestion of 1 GB and a maximum suggestion of 8 GB. A 16 GB Mac starts at 2 GB. A 32 GB Mac starts at 4 GB. A 48 GB Mac starts at 6 GB. You can choose a different size.</p>
+    <figure><img src="../../assets/disk.webp" loading="lazy" alt="The slider sets capacity. The disk uses more memory as files are added."><figcaption>The slider sets capacity. The disk uses more memory as files are added.</figcaption></figure>
+    <h2>Budget for simultaneous jobs</h2>
+    <p>When an agent asks for a workspace, it can give a peak estimate in bytes. Without one, RamDisk reserves 256 MiB. The estimate helps plan space. Actual usage varies, and individual files can grow beyond the estimate.</p>
+    <p>For a quick example, assume a fresh disk, no existing files and plenty of free memory. RamDisk holds back 20% of the volume for headroom, with a minimum of 128 MiB.</p>
+    <ul>
+      <li>A <strong>4 GB</strong> disk has roughly 3.2 GB available before filesystem overhead. Eight requests of 256 MiB each fit into about 2 GB.</li>
+      <li>A <strong>6 GB</strong> disk starts with about 4.8 GB. Eight jobs requesting 512 MiB each need 4 GB.</li>
+      <li>A <strong>12 GB</strong> disk starts with about 9.6 GB. Twelve jobs requesting 1 GiB each still exceed that budget.</li>
+    </ul>
+    <p>The app uses binary units for capacity. Each GB on its slider is 1,024 MiB. Try the <a href="../../#size">sizing calculator</a> with your own estimates.</p>
+    <h2>Check what the helper can offer now</h2>
+    <pre><code>rd="$HOME/Library/Application Support/RamDisk/bin/ramdisk"
+"$rd" status</code></pre>
+    <p>The workspace budget considers current disk free space, memory pressure, remaining memory and outstanding reservations. It subtracts active estimates conservatively, even if some files have already been written. When macOS reports warning or critical pressure, new jobs go to disk.</p>
+    <p>Start small and check the menu while your busiest jobs overlap. If the disk is full but <a href="https://support.apple.com/guide/activity-monitor/view-memory-usage-actmntr1004/mac">memory pressure</a> stays green, try a little more space. If the disk is nearly empty and the budget is zero, increasing the disk size won’t resolve memory pressure. Leave room for the apps doing the work.</p>
+    <p>Keep large build trees, Xcode DerivedData, package stores and repository clones on permanent storage. Moving them can make macOS swap more and leave less room for the compiler.</p>
+      <div class="get"><img src="../../assets/ramdisk.png" width="68" height="68" alt=""><div><strong>RamDisk for Mac</strong><small>Free · Apple silicon · macOS 26+</small></div><a class="download" href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg"><svg viewBox="0 0 384 512" width="18" height="24" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>Download for Mac</a></div>
+      <aside><h2>More guides</h2><div class="reading-list">
+    <a href="../../blog/capture-logs/">
+      <img src="../../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Catch a growing log before it fills the disk</h3><p>Stream output, keep the exit code and read only the few bytes you need.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../../blog/save-and-eject/">
+      <img src="../../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>What gets saved when you eject?</h3><p>Check the last copy, handle a busy volume and know what can be lost after a crash.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div></aside>
+    </article></main>
+  <footer>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <div><a href="../../blog/">Guides</a><a href="https://github.com/Aayush9029/RamDisk">GitHub</a><a href="https://github.com/Aayush9029/RamDisk/releases">Releases</a><a href="https://github.com/Aayush9029/RamDisk/issues">Report an issue</a></div>
+  </footer>
+</body>
+</html>

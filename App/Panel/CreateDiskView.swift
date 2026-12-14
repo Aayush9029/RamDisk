@@ -23,7 +23,7 @@ struct CreateDiskView: View {
             .animation(.snappy(duration: 0.2), value: model.draftSize)
 
             HStack(spacing: 8) {
-                Text(isCreating ? "Creating the disk" : "Not mounted")
+                Text(isCreating ? "Creating the disk" : "New workspaces use the SSD until you create a disk.")
                     .fontWeight(.medium)
                     .foregroundStyle(.primary.opacity(0.88))
             }
@@ -56,6 +56,7 @@ struct CreateDiskView: View {
             PanelSlider(
                 value: Binding(get: { Double(model.draftSize) }, set: { setSize($0) }),
                 range: Self.step * 2...total,
+                step: Self.step,
                 tint: Self.colors[0].color
             )
             .padding(.top, 14)
@@ -85,16 +86,14 @@ struct CreateDiskView: View {
         .disabled(isCreating)
     }
 
-    private var isLarge: Bool { share > 0.8 }
+    private var isLarge: Bool { share > 0.3 }
 
     private var caption: String {
         let percent = Int((share * 100).rounded())
         if isLarge {
-            return "\(percent)% of memory. macOS can swap."
+            return "A full disk would use \(percent)% of memory. macOS may write more to swap."
         }
-        let memory = model.status.memory
-        let free = memory.total > memory.used ? memory.total - memory.used : 0
-        return "\(percent)% of memory, \(ByteFormat.string(free)) free"
+        return "Suggested size for this Mac is \(ByteFormat.whole(model.suggestedSize)). Memory use grows as files are added."
     }
 
     /// The blue part is the disk. The gray part is the memory that is in use now, cut off at the end of the bar.

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keeping Antigravity task logs small · RamDisk</title>
+  <meta name="description" content="Limit command output and see when RamDisk can catch a new task log automatically.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="canonical" href="https://aayush9029.github.io/RamDisk/blog/antigravity/">
+  <link rel="icon" href="../../assets/ramdisk.png">
+  <link rel="apple-touch-icon" href="../../assets/ramdisk.png">
+  <link rel="alternate" type="application/rss+xml" title="RamDisk guides" href="../../feed.xml">
+  <meta property="og:title" content="Keeping Antigravity task logs small · RamDisk">
+  <meta property="og:description" content="Limit command output and see when RamDisk can catch a new task log automatically.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="RamDisk">
+  <meta property="og:url" content="https://aayush9029.github.io/RamDisk/blog/antigravity/">
+  <meta property="og:image" content="https://aayush9029.github.io/RamDisk/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RamDisk for Mac showing sample disk use by coding agent">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../../assets/styles.css">
+  <script defer src="../../assets/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"Keeping Antigravity task logs small","description":"Limit command output and see when RamDisk can catch a new task log automatically.","url":"https://aayush9029.github.io/RamDisk/blog/antigravity/","datePublished":"2026-12-13","author":{"@type":"Person","name":"Aayush Pokharel","url":"https://github.com/Aayush9029"},"image":"https://aayush9029.github.io/RamDisk/assets/share.jpg"}</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <nav aria-label="Main">
+      <a class="wide" href="../../#features">Features</a>
+      <a class="wide" href="../../#size">Sizing</a>
+      <a href="../../blog/">Guides</a>
+      <a href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg">Download<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main id="main">
+    <article>
+      <a class="back text-link" href="../../blog/">← All guides</a>
+      <h1>Keeping Antigravity task logs small</h1>
+      <div class="byline">Aayush Pokharel<span>·</span><time datetime="2026-12-13">December 13, 2026</time></div>
+      <p>A long-running command can be expensive even if it produces only a trickle of new text. In <a href="https://discuss.ai.google.dev/t/antigravity-is-about-to-kill-my-ssd/208954">one incident reported on Google’s forum</a>, affected Antigravity builds repeatedly wrote out a growing task log when its contents changed. Check your version and install upstream updates.</p>
+    <h2>First, control the output</h2>
+    <p>Exclude generated directories from searches. Limit the number of bytes returned to the agent. A single line of minified JSON can be hundreds of megabytes, so <code>head -n 20</code> alone can still be expensive. For a file you’ve already saved, try <code>head -c 4096 "$log"</code>.</p>
+    <h2>Connect the standalone app or CLI</h2>
+    <ol>
+      <li>Create a disk in RamDisk. Open Settings, choose Agents and turn on <strong>Antigravity</strong>. This registers the local tools and opts in to handling new task logs.</li>
+      <li>Open a new Antigravity session. Check the server with <code>agy mcp list</code> if you use the CLI. The <a href="https://antigravity.google/docs/cli/mcp/">global configuration</a> is in <code>~/.gemini/config/mcp_config.json</code>.</li>
+      <li>Ask for an ordinary temporary workspace to check the connection. The separate task-log feature watches for eligible directories automatically.</li>
+    </ol>
+    <div class="prompt"><p id="example">Use ramdisk_create_workspace with name smoke-test and expectedBytes 67108864. Tell me the path. Write one line to a file there and read it back. Remove only the folder you just made with ramdisk_remove_workspace. Leave the project alone.</p><button type="button" class="copy" data-copy="example" hidden>Copy prompt</button></div>
+    <h2>What happens automatically?</h2>
+    <p>With the disk mounted, the helper looks for fresh session folders in known Antigravity locations. If it finds a new session before the <code>.system_generated/tasks</code> folder exists, it can mount a small separate APFS volume at that location. This volume shares the main disk’s space. It leaves the surrounding session records and existing task folders on the SSD.</p>
+    <p>When the task directory already exists, memory is tight, or the agent uses a different layout, it stays on disk. The helper watches up to eight active log volumes. The number of tools you connect is independent of that limit.</p>
+    <pre><code>rd="$HOME/Library/Application Support/RamDisk/bin/ramdisk"
+"$rd" status --json</code></pre>
+    <p>Look for <code>taskLogSources</code> and <code>taskLogVolumes</code>. The first tells you which connections allow this behavior. The second counts current log volumes. Zero is normal between jobs or for sessions the helper didn’t catch.</p>
+    <h2>When a session finishes</h2>
+    <p>Idle logs return to disk after about half an hour. Disconnecting, memory pressure or a safe eject also starts a transfer. RamDisk checks the saved data before retiring a volume. If a writer is busy, let it finish and try again. A crash can still lose the latest changes.</p>
+    <p>Running Antigravity inside <a href="../../blog/t3-code/">T3 Code</a>? That connection has its own opt-in. Turning one off leaves the other alone.</p>
+      <div class="get"><img src="../../assets/ramdisk.png" width="68" height="68" alt=""><div><strong>RamDisk for Mac</strong><small>Free · Apple silicon · macOS 26+</small></div><a class="download" href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg"><svg viewBox="0 0 384 512" width="18" height="24" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>Download for Mac</a></div>
+      <aside><h2>More guides</h2><div class="reading-list">
+    <a href="../../blog/ssd-writes/">
+      <img src="../../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Why my Mac’s 557 GB a day got my attention</h3><p>What the SSD counter measured, how I checked it and what a RAM disk can change.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../../blog/capture-logs/">
+      <img src="../../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Catch a growing log before it fills the disk</h3><p>Stream output, keep the exit code and read only the few bytes you need.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div></aside>
+    </article></main>
+  <footer>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <div><a href="../../blog/">Guides</a><a href="https://github.com/Aayush9029/RamDisk">GitHub</a><a href="https://github.com/Aayush9029/RamDisk/releases">Releases</a><a href="https://github.com/Aayush9029/RamDisk/issues">Report an issue</a></div>
+  </footer>
+</body>
+</html>

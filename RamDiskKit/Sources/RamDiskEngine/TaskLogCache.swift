@@ -3,17 +3,21 @@ import Foundation
 import RamDiskCore
 
 struct TaskLogCache {
+    private static let standalone = ["antigravity", "antigravity-cli", "antigravity-ide"]
+
     private struct Session: Hashable {
         let profile: String
         let id: String
 
         init?(profile: String, id: String) {
-            guard profile.wholeMatch(of: /[a-f0-9]{64}/) != nil, UUID(uuidString: id) != nil else { return nil }
+            guard standalone.contains(profile) || profile.wholeMatch(of: /[a-f0-9]{64}/) != nil,
+                  UUID(uuidString: id) != nil else { return nil }
             self.profile = profile
             self.id = id
         }
 
         var key: String { profile + "-" + id }
+        var category: UsageCategory { standalone.contains(profile) ? .antigravity : .t3Code }
     }
 
     private struct Log {
@@ -39,7 +43,7 @@ struct TaskLogCache {
     private let storage: URL
     private var logs: [Session: Log] = [:]
     private var seen: Set<Session> = []
-    private var started: Date?
+    private var started: [UsageCategory: Date] = [:]
     private var nextCheck = Date.distantPast
     private var nextSpill = Date.distantPast
     private var nextIdleCheck = Date.distantPast
@@ -56,7 +60,9 @@ struct TaskLogCache {
         return String(cString: resolved)
     }
 
-    var paths: [String] { logs.values.filter { !$0.checking }.map(\.path) }
+    var paths: [(UsageCategory, String)] {
+        logs.compactMap { session, log in log.checking ? nil : (session.category, log.path) }
+    }
     var protectedDevices: [String: String] {
         var devices: [String: String] = [:]
         for log in logs.values { devices[log.volume.device] = log.mountedPath }
@@ -64,8 +70,13 @@ struct TaskLogCache {
     }
     var count: Int { logs.count }
 
+    private func brain(_ profile: String) -> String {
+        if Self.standalone.contains(profile) { return home + "/.gemini/\(profile)/brain" }
+        return providers + "/\(profile)/antigravity-acp/brain"
+    }
+
     private func generated(_ session: Session) -> String {
-        providers + "/\(session.profile)/antigravity-acp/brain/\(session.id)/.system_generated"
+        brain(session.profile) + "/\(session.id)/.system_generated"
     }
 
     private func children(_ path: String) -> [String] {
@@ -81,7 +92,7 @@ struct TaskLogCache {
         var failure: Error?
         for key in keys {
             let record = storage.appendingPathComponent(key)
-            guard let session = Session(profile: String(key.prefix(64)), id: String(key.suffix(36))),
+            guard let session = Session(profile: String(key.dropLast(37)), id: String(key.suffix(36))),
                   session.key == key, PrivateDirectory.contains(record.path, under: storage.path) else { continue }
             seen.insert(session)
             let path = generated(session) + "/tasks"
@@ -103,15 +114,15 @@ struct TaskLogCache {
         if let failure { throw failure }
     }
 
-    mutating func update(root: String, enabled: Bool, budget: UInt64, shouldSpill: Bool, now: Date = Date()) throws {
-        if !enabled || shouldSpill {
-            if !enabled { started = nil }
+    mutating func update(root: String, sources: Set<UsageCategory>, budget: UInt64, shouldSpill: Bool, now: Date = Date()) throws {
+        started = started.filter { sources.contains($0.key) }
+        if sources.isEmpty || shouldSpill {
             guard !logs.isEmpty, now >= nextSpill else { return }
             nextSpill = now.addingTimeInterval(30)
             try drain(root: root)
             return
         }
-        if started == nil { started = now }
+        for source in sources where started[source] == nil { started[source] = now }
         guard now >= nextCheck else { return }
         nextCheck = now.addingTimeInterval(5)
         var failure: Error?
@@ -119,7 +130,7 @@ struct TaskLogCache {
         if checkIdle { nextIdleCheck = now.addingTimeInterval(60) }
         for (session, log) in logs {
             do {
-                if checkIdle && (log.checking || Self.isIdle(log.path, now: now)) {
+                if !sources.contains(session.category) || (checkIdle && (log.checking || Self.isIdle(log.path, now: now))) {
                     try release(session, root: root)
                 } else if !log.checking && now >= log.nextSave {
                     logs[session]?.nextSave = now.addingTimeInterval(60)
@@ -129,10 +140,13 @@ struct TaskLogCache {
             } catch { failure = error }
         }
         if let failure { throw failure }
-        guard budget >= WorkspaceAllocator.defaultRequest, logs.count < 8,
-              PrivateDirectory.contains(providers, under: home) else { return }
-        for profile in children(providers) where profile.wholeMatch(of: /[a-f0-9]{64}/) != nil {
-            let brain = providers + "/\(profile)/antigravity-acp/brain"
+        guard budget >= WorkspaceAllocator.defaultRequest, logs.count < 8 else { return }
+        var profiles = sources.contains(.antigravity) ? Self.standalone : []
+        if sources.contains(.t3Code), PrivateDirectory.contains(providers, under: home) {
+            profiles += children(providers).filter { $0.wholeMatch(of: /[a-f0-9]{64}/) != nil }
+        }
+        for profile in profiles {
+            let brain = brain(profile)
             guard PrivateDirectory.contains(brain, under: home) else { continue }
             for id in children(brain) {
                 guard let session = Session(profile: profile, id: id), !seen.contains(session) else { continue }
@@ -140,7 +154,7 @@ struct TaskLogCache {
                 guard PrivateDirectory.contains(parent, under: home) else { continue }
                 seen.insert(session)
                 let attributes = try FileManager.default.attributesOfItem(atPath: parent)
-                guard let created = attributes[.creationDate] as? Date, let started, created >= started else { continue }
+                guard let created = attributes[.creationDate] as? Date, let start = started[session.category], created >= start else { continue }
                 let path = parent + "/tasks"
                 guard mkdir(path, 0o700) == 0 else { continue }
                 try PrivateDirectory.ensure(storage.path)
@@ -192,6 +206,10 @@ struct TaskLogCache {
             throw Snapshot.Failure("Cannot verify the RAM volume at \(log.mountedPath).")
         }
         try log.snapshot.save(from: log.mountedPath)
+    }
+
+    func saveAll(root: String) throws {
+        for log in logs.values { try save(log, root: root) }
     }
 
     mutating func drain(root: String) throws {

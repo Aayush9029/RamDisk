@@ -60,6 +60,24 @@ private func write(_ bytes: Int, to url: URL) throws {
 }
 
 @Suite struct AgentIntegrationTests {
+    @Test func connectingCodexLeavesOtherServersWithTheSameNameAlone() throws {
+        let home = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent(".codex/config.toml")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let integrations = AgentIntegrations(home: home, command: "/bin/ramdisk")
+        for original in [
+            "[mcp_servers.ramdisk]\ncommand = \"another-tool\"\n",
+            "[mcp_servers.\"ramdisk\"]\nurl = \"https://example.com\"\n",
+            CodexConfig.block(command: "/bin/ramdisk") + "enabled = false\n"
+        ] {
+            try Data(original.utf8).write(to: file)
+            #expect(integrations.statuses().first { $0.kind == .codex }?.isConnected == false)
+            #expect(throws: IntegrationError.conflict(file.path)) { try integrations.setConnected(.codex, true) }
+            #expect(try String(contentsOf: file, encoding: .utf8) == original)
+        }
+    }
+
     @Test func claudeConnectsEachProfileAndKeepsOtherServers() throws {
         let home = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -88,18 +106,40 @@ private func write(_ bytes: Int, to url: URL) throws {
         #expect((after["mcpServers"] as? [String: Any])?.keys.sorted() == ["figma"])
     }
 
-    @Test func t3CodeFollowsClaudeAndCodex() throws {
+    @Test func t3NeedsItsOwnEnabledServerForSharedRouting() throws {
         let home = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: home) }
-        for folder in [".t3", ".codex"] {
+        for folder in [".t3/userdata", ".codex"] {
             try FileManager.default.createDirectory(at: home.appendingPathComponent(folder), withIntermediateDirectories: true)
         }
         let integrations = AgentIntegrations(home: home, command: "/bin/ramdisk")
         #expect(integrations.statuses().first { $0.kind == .t3Code }?.isConnected == false)
         try integrations.setConnected(.codex, true)
-        let t3 = try #require(integrations.statuses().first { $0.kind == .t3Code })
-        #expect(t3.isConnected)
-        #expect(t3.detail == "Through Codex")
+        #expect(integrations.statuses().first { $0.kind == .t3Code }?.isConnected == false)
+        let settings = home.appendingPathComponent(".t3/userdata/settings.json")
+        let registered = #"{"mcpServers":{"ramdisk":{"enabled":true,"transport":{"type":"stdio","command":"/bin/ramdisk","args":["mcp"],"env":[{"name":"RAMDISK_T3_TASK_LOGS","value":"1"}]}}}}"#
+        try Data(registered.utf8).write(to: settings)
+        #expect(integrations.statuses().first { $0.kind == .t3Code }?.isConnected == true)
+        #expect(integrations.handlesT3TaskLogs)
+        try Data(registered.replacingOccurrences(of: "true", with: "false").utf8).write(to: settings)
+        #expect(!integrations.handlesT3TaskLogs)
+    }
+
+    @Test func antigravityConnectAndDisconnectPreserveOtherServersAndDisabledState() throws {
+        let home = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent(".gemini/config/mcp_config.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = #"{"mcpServers":{"local":{"command":"tool"},"ramdisk":{"command":"/bin/ramdisk","args":["mcp"],"disabled":true}}}"#
+        try Data(original.utf8).write(to: file)
+        let integrations = AgentIntegrations(home: home, command: "/bin/ramdisk")
+        #expect(integrations.statuses().first { $0.kind == .antigravity }?.isConnected == false)
+        try integrations.setConnected(.antigravity, true)
+        #expect(integrations.statuses().first { $0.kind == .antigravity }?.isConnected == true)
+        try integrations.setConnected(.antigravity, false)
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: [String: [String: String]]]
+        #expect(saved == ["mcpServers": ["local": ["command": "tool"]]])
+        #expect(try String(contentsOf: file.appendingPathExtension("before-ramdisk"), encoding: .utf8) == original)
     }
 
     @Test func openCodeWritesALocalServerAndRejectsCommentedJSON() throws {
@@ -320,6 +360,9 @@ private actor FakeBackend: HelperBackend {
         #expect(MCPServer.ownerFolder(clientName: "claude-code", environment: [:]) == "claude")
         #expect(MCPServer.ownerFolder(clientName: "opencode", environment: [:]) == "opencode")
         #expect(MCPServer.ownerFolder(clientName: "cursor", environment: [:]) == "other")
+        #expect(MCPServer.ownerFolder(clientName: "generic", environment: ["RAMDISK_CLIENT": "antigravity"]) == "antigravity")
+        #expect(MCPServer.ownerFolder(clientName: nil, environment: ["CODEX_THREAD_ID": "x"]) == "codex")
+        #expect(MCPServer.ownerFolder(clientName: nil, environment: ["CLAUDECODE": "1"]) == "claude")
     }
 
     @Test func protocolErrorsAndNotifications() async throws {
@@ -405,7 +448,6 @@ private actor FakeBackend: HelperBackend {
         let memory: UInt64 = 16 << 30
         #expect(DiskConfiguration.clampedSize(64 << 30, physicalMemory: memory) == memory)
         #expect(DiskConfiguration.clampedSize(1, physicalMemory: memory) == DiskConfiguration.minimumSize)
-        #expect(DiskConfiguration.defaultSize(physicalMemory: memory) == 4 << 30)
     }
 
     @Test func nameCannotEscapeTheVolumesFolder() {

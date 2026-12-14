@@ -38,6 +38,7 @@ final class AppModel {
     private var didTryRecovery = false
 
     let physicalMemory = ProcessInfo.processInfo.physicalMemory
+    var suggestedSize: UInt64 { DiskConfiguration.defaultSize(physicalMemory: physicalMemory) }
 
     init(helper: HelperClient = .live) {
         self.helper = helper
@@ -194,8 +195,7 @@ final class AppModel {
         var configuration = status.configuration
         configuration.sizeBytes = draftSize
         Task {
-            await send(.setConfiguration(configuration))
-            await send(.createDisk)
+            guard await send(.setConfiguration(configuration)), await send(.createDisk) else { return }
             introToken += 1
         }
     }
@@ -217,6 +217,10 @@ final class AppModel {
     func rescan() {
         introToken += 1
         run(.rescan)
+    }
+
+    func saveSnapshot() {
+        run(.saveSnapshot)
     }
 
     func reclaimMemory() {

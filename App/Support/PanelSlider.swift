@@ -4,6 +4,7 @@ import SwiftUI
 struct PanelSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
+    let step: Double
     let tint: Color
     var onEnded: () -> Void = {}
 
@@ -48,7 +49,10 @@ struct PanelSlider: View {
         }
         .frame(height: 18)
         .accessibilityRepresentation {
-            Slider(value: $value, in: range)
+            Slider(value: Binding(get: { value }, set: { newValue in
+                value = newValue
+                onEnded()
+            }), in: range, step: step)
         }
     }
 }

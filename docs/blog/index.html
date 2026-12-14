@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guides for coding agents on Mac · RamDisk</title>
+  <meta name="description" content="How to use a RAM disk with coding agents, measure SSD writes on your Mac, choose a size and save files before ejecting.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="canonical" href="https://aayush9029.github.io/RamDisk/blog/">
+  <link rel="icon" href="../assets/ramdisk.png">
+  <link rel="apple-touch-icon" href="../assets/ramdisk.png">
+  <link rel="alternate" type="application/rss+xml" title="RamDisk guides" href="../feed.xml">
+  <meta property="og:title" content="Guides for coding agents on Mac · RamDisk">
+  <meta property="og:description" content="How to use a RAM disk with coding agents, measure SSD writes on your Mac, choose a size and save files before ejecting.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="RamDisk">
+  <meta property="og:url" content="https://aayush9029.github.io/RamDisk/blog/">
+  <meta property="og:image" content="https://aayush9029.github.io/RamDisk/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RamDisk for Mac showing sample disk use by coding agent">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../assets/styles.css">
+  <script defer src="../assets/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Guides for coding agents on Mac · RamDisk","url":"https://aayush9029.github.io/RamDisk/blog/","description":"How to use a RAM disk with coding agents, measure SSD writes on your Mac, choose a size and save files before ejecting."}</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="../"><img src="../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <nav aria-label="Main">
+      <a class="wide" href="../#features">Features</a>
+      <a class="wide" href="../#size">Sizing</a>
+      <a href="../blog/" aria-current="page">Guides</a>
+      <a href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg">Download<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main id="main">
+  <div class="library">
+    <div class="section-head">
+      <h1>RamDisk guides</h1>
+      <p>Connect your agent, check where it writes, and choose how much memory to use.</p>
+    </div>
+    <h2>Start here</h2><div class="reading-list">
+    <a href="../blog/get-started/">
+      <img src="../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Your first temporary folder in RAM</h3><p>Install RamDisk and check where one small test file goes.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../blog/ssd-writes/">
+      <img src="../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Why my Mac’s 557 GB a day got my attention</h3><p>What the SSD counter measured, how I checked it and what a RAM disk can change.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div>
+    <h2>Connect your agent</h2><div class="reading-list">
+    <a href="../blog/codex/">
+      <img src="../assets/codex.webp" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Using RamDisk with Codex</h3><p>Send noisy test output to scratch storage and leave sessions and worktrees in place.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../blog/claude-code/">
+      <img src="../assets/claude.webp" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Using RamDisk with Claude Code</h3><p>Connect your local profiles and give each parallel task its own folder.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../blog/antigravity/">
+      <img src="../assets/antigravity.webp" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Keeping Antigravity task logs small</h3><p>Limit command output and see when RamDisk can catch a new task log automatically.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../blog/t3-code/">
+      <img src="../assets/t3.webp" alt="" width="48" height="48" loading="lazy">
+      <div><h3>One RamDisk connection for T3 Code</h3><p>Share the local tools across providers while keeping projects and thread history on disk.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../blog/opencode/">
+      <img src="../assets/opencode.webp" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Using RamDisk with OpenCode</h3><p>Set up a local MCP server and test it without changing your project configuration.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div>
+    <h2>Working with RAM</h2><div class="reading-list">
+    <a href="../blog/disk-size/">
+      <img src="../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Is 4, 6 or 12 GB enough for several agents?</h3><p>Estimate peak files per job and recognize the point where a larger disk stops helping.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../blog/capture-logs/">
+      <img src="../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Catch a growing log before it fills the disk</h3><p>Stream output, keep the exit code and read only the few bytes you need.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../blog/save-and-eject/">
+      <img src="../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>What gets saved when you eject?</h3><p>Check the last copy, handle a busy volume and know what can be lost after a crash.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div>
+    <a class="text-link" href="../feed.xml">Subscribe via RSS <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+  </div></main>
+  <footer>
+    <a class="brand" href="../"><img src="../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <div><a href="../blog/">Guides</a><a href="https://github.com/Aayush9029/RamDisk">GitHub</a><a href="https://github.com/Aayush9029/RamDisk/releases">Releases</a><a href="https://github.com/Aayush9029/RamDisk/issues">Report an issue</a></div>
+  </footer>
+</body>
+</html>

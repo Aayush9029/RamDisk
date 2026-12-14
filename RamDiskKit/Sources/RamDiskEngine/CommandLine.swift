@@ -15,7 +15,7 @@ public enum RamDiskCommandLine {
       ramdisk capture [name] [--bytes limit]
                                   Stream stdin to a log, spill to disk and print the final path
       ramdisk remove <path>       Remove an agent workspace from RAM or disk
-      ramdisk connect <agent>     Add the RamDisk MCP server to an agent: claude, codex, or opencode
+      ramdisk connect <agent>     Connect claude, codex, antigravity or opencode
       ramdisk disconnect <agent>  Remove the RamDisk MCP server from an agent
       ramdisk mcp                 Run the MCP server on stdio
     """

@@ -4,12 +4,13 @@ import SwiftUI
 extension UsageCategory {
     /// The bar and the legend use this order. It keeps the colors in spectrum order, with the fixed file system cost last.
     static let displayOrder: [UsageCategory] = [
-        .codex, .openCode, .t3Code, .builds, .caches, .temp, .other, .claudeCode, .system,
+        .codex, .antigravity, .openCode, .t3Code, .builds, .caches, .temp, .other, .claudeCode, .system,
     ]
 
     var barColor: BarColor {
         switch self {
         case .codex: BarColor(0x3D8BFF)
+        case .antigravity: BarColor(0x14CFBA)
         case .openCode: BarColor(0x34D058)
         case .t3Code: BarColor(0xFF2E93)
         case .builds: BarColor(0xA862FF)
@@ -25,6 +26,7 @@ extension UsageCategory {
         switch self {
         case .claudeCode: "sparkle"
         case .codex: "chevron.left.forwardslash.chevron.right"
+        case .antigravity: "arrow.up"
         case .t3Code: "bolt.fill"
         case .openCode: "curlybraces"
         case .builds: "hammer.fill"
@@ -39,6 +41,7 @@ extension UsageCategory {
         switch self {
         case .claudeCode: "AgentClaudeCode"
         case .codex: "AgentCodex"
+        case .antigravity: "AgentAntigravity"
         case .t3Code: "AgentT3Code"
         case .openCode: "AgentOpenCode"
         case .builds: "IconBuilds"
@@ -50,7 +53,7 @@ extension UsageCategory {
 
     var itemNoun: (one: String, many: String) {
         switch self {
-        case .claudeCode, .codex, .t3Code, .openCode: ("workspace", "workspaces")
+        case .claudeCode, .codex, .antigravity, .t3Code, .openCode: ("workspace", "workspaces")
         case .builds: ("build folder", "build folders")
         default: ("item", "items")
         }
@@ -81,7 +84,13 @@ struct CategoryIcon: View {
             Image(appIcon)
                 .resizable()
                 .interpolation(.high)
+                .padding(category == .antigravity ? size * 0.08 : 0)
                 .frame(width: size, height: size)
+                .background {
+                    if category == .antigravity {
+                        RoundedRectangle(cornerRadius: size * 0.225).fill(.white)
+                    }
+                }
                 .overlay {
                     if category.agent != nil {
                         RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)

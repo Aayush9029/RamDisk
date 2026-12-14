@@ -32,6 +32,14 @@ struct SettingsView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .animation(.easeOut(duration: 0.16), value: selectedTab)
+        .alert("RamDisk", isPresented: Binding(
+            get: { model.isSettingsVisible && model.errorMessage != nil },
+            set: { if !$0 { model.dismissError() } }
+        )) {
+            Button("OK", role: .cancel) { model.dismissError() }
+        } message: {
+            Text(model.errorMessage ?? "")
+        }
     }
 
     private var sidebarSelection: Binding<SettingsTab?> {
@@ -63,6 +71,7 @@ private struct DiskPane: View {
 
     @State private var name = ""
     @State private var size = 0.0
+    @State private var launchesAtLogin = SMAppService.mainApp.status == .enabled
 
     private static let step = Double(DiskConfiguration.gigabyte / 2)
 
@@ -100,9 +109,33 @@ private struct DiskPane: View {
                     PanelSlider(
                         value: $size,
                         range: Self.step * 2...Double(model.physicalMemory),
+                        step: Self.step,
                         tint: .accentColor,
                         onEnded: commitSize
                     )
+                    .accessibilityLabel("Disk size")
+                    .accessibilityValue(ByteFormat.whole(UInt64(steppedSize)))
+
+                    HStack(spacing: 12) {
+                        if steppedSize > Double(model.physicalMemory) * 0.3 {
+                            Label("A large disk can make macOS write more to swap.", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        } else {
+                            Text("The disk uses memory as it fills. New workspaces use the SSD when memory runs low.")
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        if UInt64(steppedSize) != model.suggestedSize {
+                            Button("Use \(ByteFormat.whole(model.suggestedSize))") {
+                                size = Double(model.suggestedSize)
+                                commitSize()
+                            }
+                            .controlSize(.small)
+                            .help("Use the suggested size for this Mac")
+                        }
+                    }
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(width: CGFloat(DotBar.defaultColumns) * DotBar.pitch)
                 .padding(.vertical, 18)
@@ -118,23 +151,23 @@ private struct DiskPane: View {
 
                 SettingsCardDivider()
 
-                SettingsControlRow(title: "Mount at Login", symbol: "power", tint: .gray) {
-                    SettingsSwitch(isOn: configuration.mountAtLogin) { value in
-                        model.update { $0.mountAtLogin = value }
-                    }
+                SettingsControlRow(title: "Mount at Login", description: "Open RamDisk and mount the disk when you sign in.", symbol: "power", tint: .gray) {
+                    SettingsSwitch(isOn: launchesAtLogin && configuration.mountAtLogin, onChange: setMountAtLogin)
+                        .accessibilityLabel("Mount at login")
                 }
 
                 SettingsCardDivider()
 
                 SettingsControlRow(
                     title: "Keep Contents",
-                    description: "Copy the disk to the SSD at eject and each 10 minutes. Restore the copy at the next mount.",
+                    description: "Save changes to the SSD every 10 minutes and before ejecting. Restore them the next time the disk mounts.",
                     symbol: "clock.arrow.circlepath",
                     tint: .green
                 ) {
                     SettingsSwitch(isOn: configuration.keepContents) { value in
                         model.update { $0.keepContents = value }
                     }
+                    .accessibilityLabel("Keep contents")
                 }
             }
 
@@ -161,6 +194,23 @@ private struct DiskPane: View {
     private func load() {
         name = configuration.volumeName
         size = Double(configuration.sizeBytes)
+        launchesAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    private func setMountAtLogin(_ enabled: Bool) {
+        if enabled && SMAppService.mainApp.status != .enabled {
+            do {
+                try SMAppService.mainApp.register()
+            } catch {
+                if SMAppService.mainApp.status != .requiresApproval {
+                    model.errorMessage = error.localizedDescription
+                    return
+                }
+            }
+            if SMAppService.mainApp.status == .requiresApproval { model.openLoginItems() }
+        }
+        launchesAtLogin = SMAppService.mainApp.status == .enabled
+        model.update { $0.mountAtLogin = enabled }
     }
 
     private func commitName() {
@@ -171,53 +221,6 @@ private struct DiskPane: View {
     private func commitSize() {
         size = steppedSize
         model.update { $0.sizeBytes = UInt64(size) }
-    }
-}
-
-private struct AgentsPane: View {
-    let model: AppModel
-
-    private static let retentionChoices = [0: "Never", 1: "After 1 hour", 6: "After 6 hours", 24: "After 1 day", 168: "After 1 week"]
-
-    var body: some View {
-        SettingsPaneLayout {
-            SettingsPanel {
-                ForEach(model.status.agents) { agent in
-                    if agent.id != model.status.agents.first?.id {
-                        SettingsCardDivider()
-                    }
-                    SettingsControlRow(title: agent.kind.displayName, description: agent.detail) {
-                        CategoryIcon(category: agent.kind.category, size: 26)
-                    } control: {
-                        if agent.kind == .t3Code {
-                            Text(agent.isConnected ? "Connected" : "Not connected")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            SettingsSwitch(isOn: agent.isConnected) { model.setAgent(agent.kind, connected: $0) }
-                                .disabled(!agent.isInstalled)
-                        }
-                    }
-                }
-            }
-
-            SettingsPanel {
-                SettingsControlRow(
-                    title: "Remove Idle Workspaces",
-                    description: "Delete a workspace folder that no agent used for this time.",
-                    symbol: "trash",
-                    tint: .red
-                ) {
-                    SettingsMenuPicker(
-                        values: Self.retentionChoices.keys.sorted(),
-                        selection: model.status.configuration.workspaceRetentionHours,
-                        title: { Self.retentionChoices[$0] ?? "\($0) hours" }
-                    ) { hours in
-                        model.update { $0.workspaceRetentionHours = hours }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -275,10 +278,7 @@ private struct GeneralPane: View {
 
             SettingsPanel {
                 SettingsControlRow(title: "Command Line Tool", description: Self.toolPath, symbol: "terminal", tint: .black) {
-                    SettingsActionButton(title: "Copy Path") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(Self.toolPath, forType: .string)
-                    }
+                    CopyButton(title: "Copy Path", text: (Self.toolPath as NSString).expandingTildeInPath)
                 }
             }
         }
@@ -287,7 +287,10 @@ private struct GeneralPane: View {
     private func setLaunchesAtLogin(_ isOn: Bool) {
         do {
             if isOn { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-        } catch {}
+        } catch {
+            if SMAppService.mainApp.status != .requiresApproval { model.errorMessage = error.localizedDescription }
+        }
+        if SMAppService.mainApp.status == .requiresApproval { model.openLoginItems() }
         launchesAtLogin = SMAppService.mainApp.status == .enabled
     }
 }

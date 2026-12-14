@@ -35,7 +35,7 @@ public actor HelperCore {
     private var workspaces: WorkspaceAllocator
     private var taskLogs: TaskLogCache
     private let ejectGuard = EjectGuard()
-    private var handlesTaskLogs = false
+    private var taskLogSources: Set<UsageCategory> = []
     private var activeName: String?
     private var backingProcess: pid_t?
     private var lastScan = Date.distantPast
@@ -115,17 +115,17 @@ public actor HelperCore {
         guard dates != agentChangeDates else { return }
         agentChangeDates = dates
         status.agents = integrations.statuses()
-        handlesTaskLogs = integrations.handlesT3TaskLogs
+        taskLogSources = integrations.taskLogSources
     }
 
     private func runMaintenance() {
         let now = Date()
-        if let root = status.disk.mountPath, handlesTaskLogs || taskLogs.count > 0 {
+        if let root = status.disk.mountPath, !taskLogSources.isEmpty || taskLogs.count > 0 {
             let memory = status.memory
             let shouldSpill = memory.pressure != .normal || memory.total - memory.used < min(2 << 30, memory.total / 12)
                 || status.disk.free < status.disk.capacity / 5
             do {
-                try taskLogs.update(root: root, enabled: handlesTaskLogs, budget: workspaceBudget(), shouldSpill: shouldSpill)
+                try taskLogs.update(root: root, sources: taskLogSources, budget: workspaceBudget(), shouldSpill: shouldSpill)
             } catch {
                 status.lastError = error.localizedDescription
             }
@@ -192,7 +192,9 @@ public actor HelperCore {
             Shell.run("/usr/bin/open", [path])
             return nil
         case .saveSnapshot:
-            guard status.disk.isMounted else { return DiskError.notMounted.localizedDescription }
+            guard let root = status.disk.mountPath else { return DiskError.notMounted.localizedDescription }
+            do { try taskLogs.saveAll(root: root) }
+            catch { return error.localizedDescription }
             return saveSnapshot()
         case .reclaimMemory:
             return reclaimMemory()
@@ -232,7 +234,10 @@ public actor HelperCore {
                     status.activity = .restoringSnapshot
                     publish()
                     try recovery.restore(to: disk.path)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: disk.path)
                 }
+                // An older backup can predate some of the current agent folders.
+                DiskManager.createFolders(root: disk.path)
                 try FileManager.default.removeItem(atPath: disk.path + "/" + DiskManager.restoringName)
             } catch {
                 try? DiskManager.eject(name: configuration.volumeName, force: false)
@@ -399,9 +404,9 @@ public actor HelperCore {
         )
         guard let result else { return }
         status.disk.categories = result
-        for path in taskLogs.paths {
-            status.disk[.t3Code].bytes += UsageScanner.size(of: URL(fileURLWithPath: path)) ?? 0
-            status.disk[.t3Code].itemCount += 1
+        for (category, path) in taskLogs.paths {
+            status.disk[category].bytes += UsageScanner.size(of: URL(fileURLWithPath: path)) ?? 0
+            status.disk[category].itemCount += 1
         }
         applySystemUsage()
         lastScan = Date()
@@ -432,7 +437,8 @@ public actor HelperCore {
         }
         ejectGuard.protect(protected)
         status.workspaceBudget = workspaceBudget()
-        status.taskLogRoutingEnabled = handlesTaskLogs
+        status.taskLogRoutingEnabled = !taskLogSources.isEmpty
+        status.taskLogSources = taskLogSources.map(\.rawValue).sorted()
         status.taskLogVolumes = taskLogs.count
         box.set(status)
     }

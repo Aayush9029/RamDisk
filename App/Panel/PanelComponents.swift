@@ -97,6 +97,10 @@ struct PanelMenu: View {
                     dismiss()
                 }
                 Button("Rescan", systemImage: "arrow.clockwise") { model.rescan() }
+                if model.status.configuration.keepContents {
+                    Button("Save Now", systemImage: "externaldrive.badge.checkmark") { model.saveSnapshot() }
+                        .disabled(model.isBusy)
+                }
                 Button("Eject", systemImage: "eject") { model.eject() }
                     .disabled(model.isBusy)
             }

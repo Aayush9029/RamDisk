@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Using RamDisk with Codex · RamDisk</title>
+  <meta name="description" content="Send noisy test output to scratch storage and leave sessions and worktrees in place.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="canonical" href="https://aayush9029.github.io/RamDisk/blog/codex/">
+  <link rel="icon" href="../../assets/ramdisk.png">
+  <link rel="apple-touch-icon" href="../../assets/ramdisk.png">
+  <link rel="alternate" type="application/rss+xml" title="RamDisk guides" href="../../feed.xml">
+  <meta property="og:title" content="Using RamDisk with Codex · RamDisk">
+  <meta property="og:description" content="Send noisy test output to scratch storage and leave sessions and worktrees in place.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="RamDisk">
+  <meta property="og:url" content="https://aayush9029.github.io/RamDisk/blog/codex/">
+  <meta property="og:image" content="https://aayush9029.github.io/RamDisk/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RamDisk for Mac showing sample disk use by coding agent">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../../assets/styles.css">
+  <script defer src="../../assets/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"Using RamDisk with Codex","description":"Send noisy test output to scratch storage and leave sessions and worktrees in place.","url":"https://aayush9029.github.io/RamDisk/blog/codex/","datePublished":"2026-12-13","author":{"@type":"Person","name":"Aayush Pokharel","url":"https://github.com/Aayush9029"},"image":"https://aayush9029.github.io/RamDisk/assets/share.jpg"}</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <nav aria-label="Main">
+      <a class="wide" href="../../#features">Features</a>
+      <a class="wide" href="../../#size">Sizing</a>
+      <a href="../../blog/">Guides</a>
+      <a href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg">Download<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main id="main">
+    <article>
+      <a class="back text-link" href="../../blog/">← All guides</a>
+      <h1>Using RamDisk with Codex</h1>
+      <div class="byline">Aayush Pokharel<span>·</span><time datetime="2026-12-13">December 13, 2026</time></div>
+      <p>For a big test suite, ask Codex to keep the complete log in a temporary folder and bring only the useful lines into your session. It can edit your source files in the original repository while the test output lives elsewhere.</p>
+    <h2>Connect Codex once</h2>
+    <ol>
+      <li>Open RamDisk, create a disk and choose Settings, then Agents. Turn on <strong>Codex</strong>.</li>
+      <li>RamDisk adds a local server called <code>ramdisk</code> in <code>~/.codex/config.toml</code>. If you use a custom Codex home, check which configuration your session reads.</li>
+      <li>Start a new session. With the Codex CLI installed, you can check registration in Terminal.</li>
+    </ol>
+    <pre><code>codex mcp get ramdisk</code></pre>
+    <p>The command should point to RamDisk’s helper with the argument <code>mcp</code>. If you already have a different server under that name, resolve the name conflict first. See the <a href="https://developers.openai.com/codex/mcp/">Codex MCP guide</a> for custom setups.</p>
+    <h2>Try a real test run</h2>
+    <div class="prompt"><p id="example">Run the project’s usual tests from the existing checkout. Pipe verbose output through RamDisk capture with pipefail enabled. Keep the exit status, show at most 4 KB around the first failure, and remove your temporary log folder when done. Leave build products and the repository on the SSD.</p><button type="button" class="copy" data-copy="example" hidden>Copy prompt</button></div>
+    <p>If your session limits writes to the project, use the approved temporary locations for that session. A new folder returned by an MCP tool does not expand a sandbox’s permissions.</p>
+    <h2>Leave Codex’s own data alone</h2>
+    <p>Codex keeps configuration, sessions and other persistent state in its home directory. Don’t move or symlink the entire directory. An <a href="https://github.com/openai/codex/issues/28224">earlier report about feedback database writes</a> led to upstream fixes. Check your installed version before diagnosing that specific problem.</p>
+    <p>RamDisk handles scratch space the agent requests. It doesn’t intercept every write by the Codex process. To undo the connection, turn Codex off in Agents and start a fresh session.</p>
+      <div class="get"><img src="../../assets/ramdisk.png" width="68" height="68" alt=""><div><strong>RamDisk for Mac</strong><small>Free · Apple silicon · macOS 26+</small></div><a class="download" href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg"><svg viewBox="0 0 384 512" width="18" height="24" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>Download for Mac</a></div>
+      <aside><h2>More guides</h2><div class="reading-list">
+    <a href="../../blog/capture-logs/">
+      <img src="../../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Catch a growing log before it fills the disk</h3><p>Stream output, keep the exit code and read only the few bytes you need.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../../blog/t3-code/">
+      <img src="../../assets/t3.webp" alt="" width="48" height="48" loading="lazy">
+      <div><h3>One RamDisk connection for T3 Code</h3><p>Share the local tools across providers while keeping projects and thread history on disk.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div></aside>
+    </article></main>
+  <footer>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <div><a href="../../blog/">Guides</a><a href="https://github.com/Aayush9029/RamDisk">GitHub</a><a href="https://github.com/Aayush9029/RamDisk/releases">Releases</a><a href="https://github.com/Aayush9029/RamDisk/issues">Report an issue</a></div>
+  </footer>
+</body>
+</html>

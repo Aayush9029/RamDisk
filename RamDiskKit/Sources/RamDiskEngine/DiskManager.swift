@@ -121,7 +121,6 @@ enum DiskManager {
             Shell.run("/usr/bin/hdiutil", ["detach", device])
             throw DiskError.formatFailed("The volume did not mount at \(path).")
         }
-        createFolders(root: path)
         return disk
     }
 

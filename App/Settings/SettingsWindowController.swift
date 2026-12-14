@@ -12,7 +12,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let size = CGSize(width: SettingsLayout.windowWidth, height: 520)
+            let size = CGSize(width: SettingsLayout.windowWidth, height: 532)
             let new = NSWindow(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

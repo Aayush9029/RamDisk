@@ -83,7 +83,7 @@ public struct MCPServer: Sendable {
             return result(id, [
                 "protocolVersion": parameters["protocolVersion"] as? String ?? "2025-06-18",
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": RamDiskConstants.mcpServerName, "title": "RamDisk", "version": "1.1.0"],
+                "serverInfo": ["name": RamDiskConstants.mcpServerName, "title": "RamDisk", "version": "1.2.0"],
                 "instructions": Self.instructions,
             ])
         case "ping":
@@ -151,6 +151,7 @@ public struct MCPServer: Sendable {
                 "free": ByteFormat.string(status.disk.free),
                 "availableForWorkspaces": status.workspaceBudget ?? 0,
                 "taskLogRoutingEnabled": status.taskLogRoutingEnabled ?? false,
+                "taskLogSources": status.taskLogSources ?? [],
                 "taskLogVolumes": status.taskLogVolumes ?? 0,
                 "memoryPressure": status.memory.pressure.rawValue,
             ])
@@ -174,11 +175,15 @@ public struct MCPServer: Sendable {
     /// T3 Code runs other agents, so its thread variable wins over the client name.
     static func ownerFolder(clientName: String?, environment: [String: String]) -> String {
         if environment["T3CODE_THREAD_ID"] != nil || environment["RAMDISK_CLIENT"] == "t3code" { return AgentKind.t3Code.folderName }
+        if let owner = environment["RAMDISK_CLIENT"], AgentKind.allCases.contains(where: { $0.folderName == owner }) { return owner }
         let name = (clientName ?? "").lowercased()
         if name.contains("claude") { return AgentKind.claudeCode.folderName }
         if name.contains("codex") { return AgentKind.codex.folderName }
+        if name.contains("antigravity") || name == "agy" { return AgentKind.antigravity.folderName }
         if name.contains("opencode") { return AgentKind.openCode.folderName }
         if name.contains("t3") { return AgentKind.t3Code.folderName }
+        if environment["CLAUDECODE"] == "1" || environment["CLAUDE_CODE_SESSION_ID"] != nil { return AgentKind.claudeCode.folderName }
+        if environment["CODEX_THREAD_ID"] != nil { return AgentKind.codex.folderName }
         return "other"
     }
 

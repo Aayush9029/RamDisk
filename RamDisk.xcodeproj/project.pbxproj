@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0799D52A36AEA8961E826722 /* SettingsBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F240C61E4D601192DF9FA0 /* SettingsBackdrop.swift */; };
+		13257A337D00E135BC551AD2 /* CopyButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6787169D1861A8EC7E55C1A1 /* CopyButton.swift */; };
 		1AAAE9D3CDEA97448CF13F27 /* RamDiskApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACB93C1A0E1B2567CCC807B8 /* RamDiskApp.swift */; };
 		1C41036F5D8E5646436302A9 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D58627A7F224514557F78F04 /* SettingsWindowController.swift */; };
 		2633CADFD5F02032E0AD2581 /* SettingsSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23FAF647C854A76DC723093C /* SettingsSwitch.swift */; };
@@ -32,6 +33,7 @@
 		C89E552C2E3EAFD53B5E133D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0218B185DF94D7E7B10020D8 /* Assets.xcassets */; };
 		CC1B8D792D73496D0CE00473 /* SettingsIconTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = B53F7309627D9408B4864FE5 /* SettingsIconTile.swift */; };
 		CF9F5D72E76478231B32A5DA /* SettingsDetailBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43251B49163C1580DE05D585 /* SettingsDetailBackground.swift */; };
+		D2EE3FD43008D6FBD4364615 /* AgentsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5703E9938C63AD274E4793D /* AgentsPane.swift */; };
 		D4F0855B0A930625BB16462E /* SettingsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E561D229D127C289155D376F /* SettingsPanel.swift */; };
 		DF9F5E615870065FE1F66168 /* SettingsLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7119852D6CD4ACACBCEAB3 /* SettingsLayout.swift */; };
 		EC6F89BC8C39EE47E1500F7B /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84B2F97AD53286FA9D80E1F /* Notifier.swift */; };
@@ -77,6 +79,7 @@
 		3B7FCC0DF20E50395AEF16C3 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		43251B49163C1580DE05D585 /* SettingsDetailBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsDetailBackground.swift; sourceTree = "<group>"; };
 		50BB83CC2A14D04C0B7DCEAA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		6787169D1861A8EC7E55C1A1 /* CopyButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyButton.swift; sourceTree = "<group>"; };
 		684C7FCA137DBDC41A0C6854 /* DiskView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskView.swift; sourceTree = "<group>"; };
 		6BFD9C774A2DDC03665480A3 /* PanelComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelComponents.swift; sourceTree = "<group>"; };
 		73462BA8E1DE2E9FE64F4EDB /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -88,6 +91,7 @@
 		ACB93C1A0E1B2567CCC807B8 /* RamDiskApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RamDiskApp.swift; sourceTree = "<group>"; };
 		AEBD474976213F427708737D /* RamDisk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RamDisk.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B53F7309627D9408B4864FE5 /* SettingsIconTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsIconTile.swift; sourceTree = "<group>"; };
+		B5703E9938C63AD274E4793D /* AgentsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsPane.swift; sourceTree = "<group>"; };
 		BE7119852D6CD4ACACBCEAB3 /* SettingsLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLayout.swift; sourceTree = "<group>"; };
 		BF15D6992248DA25F5744F55 /* CategoryStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryStyle.swift; sourceTree = "<group>"; };
 		C0B2596A84647204B95DEC2A /* PanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelView.swift; sourceTree = "<group>"; };
@@ -205,6 +209,8 @@
 		E7E9D4C415160635574A8983 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				B5703E9938C63AD274E4793D /* AgentsPane.swift */,
+				6787169D1861A8EC7E55C1A1 /* CopyButton.swift */,
 				27F240C61E4D601192DF9FA0 /* SettingsBackdrop.swift */,
 				12EEF2C614866D100025703D /* SettingsComponents.swift */,
 				43251B49163C1580DE05D585 /* SettingsDetailBackground.swift */,
@@ -346,8 +352,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D2EE3FD43008D6FBD4364615 /* AgentsPane.swift in Sources */,
 				26C6D3F22238CDB797F062C3 /* AppModel.swift in Sources */,
 				F9B0444F1FFC350267E3BF37 /* CategoryStyle.swift in Sources */,
+				13257A337D00E135BC551AD2 /* CopyButton.swift in Sources */,
 				92AAAFFDE50C06A1924FCF3E /* CreateDiskView.swift in Sources */,
 				EE6375FDBD3DA9A4231B13B4 /* DiskView.swift in Sources */,
 				2D9137D770B68C61BC34BCD5 /* DotBar.metal in Sources */,
@@ -429,7 +437,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 6Q29HJZ4AG;
@@ -445,7 +453,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.2.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -559,7 +567,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 6Q29HJZ4AG;
@@ -581,7 +589,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

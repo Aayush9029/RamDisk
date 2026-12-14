@@ -52,7 +52,8 @@ struct Snapshot {
     @discardableResult
     private func sync(_ source: String, _ destination: String, options: [String]) throws -> String {
         let excludes = DiskManager.reservedNames.sorted().map { "--exclude=/\($0)" }
-        let result = Shell.run("/usr/bin/rsync", ["-acx"] + options + excludes + [source + "/", destination + "/"])
+        // A noowners APFS volume can report a different group for a hard-linked backup file.
+        let result = Shell.run("/usr/bin/rsync", ["-acx", "--no-group"] + options + excludes + [source + "/", destination + "/"])
         guard result.succeeded else { throw Failure("File copy failed. \(result.message)") }
         return result.output
     }

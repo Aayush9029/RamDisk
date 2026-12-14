@@ -24,7 +24,7 @@ public enum RamDiskConstants {
 }
 
 public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
-    case claudeCode, codex, t3Code, openCode
+    case claudeCode, codex, antigravity, t3Code, openCode
 
     public var id: String { rawValue }
 
@@ -32,6 +32,7 @@ public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
         case .t3Code: "T3 Code"
         case .openCode: "OpenCode"
         }
@@ -41,6 +42,7 @@ public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .claudeCode: "claude"
         case .codex: "codex"
+        case .antigravity: "antigravity"
         case .t3Code: "t3code"
         case .openCode: "opencode"
         }
@@ -50,6 +52,7 @@ public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .claudeCode: .claudeCode
         case .codex: .codex
+        case .antigravity: .antigravity
         case .t3Code: .t3Code
         case .openCode: .openCode
         }
@@ -57,7 +60,7 @@ public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
 }
 
 public enum UsageCategory: String, Codable, CaseIterable, Sendable, Identifiable {
-    case claudeCode, codex, t3Code, openCode, builds, caches, temp, other, system
+    case claudeCode, codex, antigravity, t3Code, openCode, builds, caches, temp, other, system
 
     public var id: String { rawValue }
 
@@ -65,6 +68,7 @@ public enum UsageCategory: String, Codable, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
         case .t3Code: "T3 Code"
         case .openCode: "OpenCode"
         case .builds: "Builds"
@@ -108,7 +112,7 @@ public struct DiskConfiguration: Codable, Equatable, Sendable {
         volumeName: String = "RamDisk",
         sizeBytes: UInt64 = DiskConfiguration.defaultSize(),
         mountAtLogin: Bool = true,
-        keepContents: Bool = false,
+        keepContents: Bool = true,
         diskAlertPercent: Int = 90,
         memoryAlerts: Bool = true,
         workspaceRetentionHours: Int = 0
@@ -126,7 +130,7 @@ public struct DiskConfiguration: Codable, Equatable, Sendable {
     public static let minimumSize: UInt64 = gigabyte / 4
 
     public static func defaultSize(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> UInt64 {
-        max(gigabyte, (physicalMemory / 4 / gigabyte) * gigabyte)
+        min(8 * gigabyte, max(gigabyte, (physicalMemory / 8 / gigabyte) * gigabyte))
     }
 
     public static func clampedSize(_ size: UInt64, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> UInt64 {
@@ -251,6 +255,7 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     public var hasSnapshot = false
     public var workspaceBudget: UInt64?
     public var taskLogRoutingEnabled: Bool?
+    public var taskLogSources: [String]?
     public var taskLogVolumes: Int?
     public var helperBuild = ""
     public var helperPath = ""

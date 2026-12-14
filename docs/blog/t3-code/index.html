@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>One RamDisk connection for T3 Code · RamDisk</title>
+  <meta name="description" content="Share the local tools across providers while keeping projects and thread history on disk.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="canonical" href="https://aayush9029.github.io/RamDisk/blog/t3-code/">
+  <link rel="icon" href="../../assets/ramdisk.png">
+  <link rel="apple-touch-icon" href="../../assets/ramdisk.png">
+  <link rel="alternate" type="application/rss+xml" title="RamDisk guides" href="../../feed.xml">
+  <meta property="og:title" content="One RamDisk connection for T3 Code · RamDisk">
+  <meta property="og:description" content="Share the local tools across providers while keeping projects and thread history on disk.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="RamDisk">
+  <meta property="og:url" content="https://aayush9029.github.io/RamDisk/blog/t3-code/">
+  <meta property="og:image" content="https://aayush9029.github.io/RamDisk/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RamDisk for Mac showing sample disk use by coding agent">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../../assets/styles.css">
+  <script defer src="../../assets/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"One RamDisk connection for T3 Code","description":"Share the local tools across providers while keeping projects and thread history on disk.","url":"https://aayush9029.github.io/RamDisk/blog/t3-code/","datePublished":"2026-12-13","author":{"@type":"Person","name":"Aayush Pokharel","url":"https://github.com/Aayush9029"},"image":"https://aayush9029.github.io/RamDisk/assets/share.jpg"}</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <nav aria-label="Main">
+      <a class="wide" href="../../#features">Features</a>
+      <a class="wide" href="../../#size">Sizing</a>
+      <a href="../../blog/">Guides</a>
+      <a href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg">Download<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main id="main">
+    <article>
+      <a class="back text-link" href="../../blog/">← All guides</a>
+      <h1>One RamDisk connection for T3 Code</h1>
+      <div class="byline">Aayush Pokharel<span>·</span><time datetime="2026-12-13">December 13, 2026</time></div>
+      <p>A local T3 Code thread may start in a folder called <code>scratch</code>. That folder can contain real projects and finished work. Leave it where it is. RamDisk supplies separate folders for the disposable files created during a task.</p>
+    <h2>Connect the local environment</h2>
+    <ol>
+      <li>Open RamDisk, create a disk and go to Settings, then Agents.</li>
+      <li>Next to T3 Code, choose <strong>Copy Setup</strong>. If it already says Connected, you can skip to the test below.</li>
+      <li>Paste the setup request into a local T3 Code thread. It asks T3 to register the RamDisk helper as a shared MCP server. Check the server in T3’s <a href="https://t3.codes/docs/tools">MCP settings</a>, then start a new thread.</li>
+    </ol>
+    <p>The server runs the full local path to <code>Library/Application Support/RamDisk/bin/ramdisk</code> in your home directory, with <code>mcp</code> as its only argument. The setup request supplies the absolute path, including spaces.</p>
+    <h2>What the two settings do</h2>
+    <p><code>RAMDISK_CLIENT=t3code</code> groups requests from the shared server under T3 Code in the menu bar. Any connected local provider that supports the tools can request scratch space. This connection doesn’t install RamDisk on a remote machine.</p>
+    <p><code>RAMDISK_T3_TASK_LOGS=1</code> lets RamDisk handle newly detected Antigravity task log directories inside T3. To keep those logs on your SSD, remove just this variable in the shared server’s settings. You can still request ordinary folders.</p>
+    <h2>Check a new thread</h2>
+    <div class="prompt"><p id="example">Use ramdisk_create_workspace with name smoke-test and expectedBytes 67108864. Tell me the path. Write one line to a file there and read it back. Remove only the folder you just made with ramdisk_remove_workspace. Leave the project alone.</p><button type="button" class="copy" data-copy="example" hidden>Copy prompt</button></div>
+    <p>Try the same request in a second local provider. The folders should have different names. The agent should use exactly the path it received, even when the second request lands on disk.</p>
+    <h2>Keep long commands out of the conversation</h2>
+    <p>The build output can be much larger than the error you care about. Ask the agent to use <a href="../../blog/capture-logs/">RamDisk capture</a> and return a small excerpt. Leave T3’s own database, attachments, thread history and project roots on the SSD.</p>
+    <p>To disconnect all local providers, disable or remove the shared RamDisk server in T3 Code. Standalone agent connections have their own switches in RamDisk.</p>
+      <div class="get"><img src="../../assets/ramdisk.png" width="68" height="68" alt=""><div><strong>RamDisk for Mac</strong><small>Free · Apple silicon · macOS 26+</small></div><a class="download" href="https://github.com/Aayush9029/RamDisk/releases/download/v1.2.0/RamDisk-1.2.0.dmg"><svg viewBox="0 0 384 512" width="18" height="24" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>Download for Mac</a></div>
+      <aside><h2>More guides</h2><div class="reading-list">
+    <a href="../../blog/antigravity/">
+      <img src="../../assets/antigravity.webp" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Keeping Antigravity task logs small</h3><p>Limit command output and see when RamDisk can catch a new task log automatically.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+    <a href="../../blog/disk-size/">
+      <img src="../../assets/ramdisk.png" alt="" width="48" height="48" loading="lazy">
+      <div><h3>Is 4, 6 or 12 GB enough for several agents?</h3><p>Estimate peak files per job and recognize the point where a larger disk stops helping.</p></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div></aside>
+    </article></main>
+  <footer>
+    <a class="brand" href="../../"><img src="../../assets/ramdisk.png" width="48" height="48" alt="">RamDisk</a>
+    <div><a href="../../blog/">Guides</a><a href="https://github.com/Aayush9029/RamDisk">GitHub</a><a href="https://github.com/Aayush9029/RamDisk/releases">Releases</a><a href="https://github.com/Aayush9029/RamDisk/issues">Report an issue</a></div>
+  </footer>
+</body>
+</html>

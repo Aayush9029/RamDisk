@@ -6,6 +6,7 @@ A macOS menu bar app that creates a RAM disk and lets coding agents work on it. 
 
 | Task | Command |
 |------|---------|
+| Build the website and guides | `cd web && bun run build` |
 | Generate the Xcode project | `xcodegen generate` |
 | Package tests | `swift test --package-path RamDiskKit` |
 | Debug build | `xcodebuild -project RamDisk.xcodeproj -scheme RamDisk -configuration Debug -derivedDataPath .derived build` |
@@ -13,6 +14,8 @@ A macOS menu bar app that creates a RAM disk and lets coding agents work on it. 
 | Install | `ditto /tmp/ramdisk-derived/Build/Products/Release/RamDisk.app /Applications/RamDisk.app` |
 
 `project.yml` is the source of the Xcode project. After a change to targets or build settings, run `xcodegen generate` and commit `RamDisk.xcodeproj`.
+
+GitHub Pages serves `docs/` from `main`. Edit `web/`, rebuild, and commit the generated pages with the source.
 
 ## Architecture
 
@@ -23,8 +26,8 @@ A macOS menu bar app that creates a RAM disk and lets coding agents work on it. 
 - The app registers the helper with `SMAppService.agent` and talks to it through the Mach service `com.optimalapps.RamDisk.agent`. No administrator password is necessary, because `hdiutil attach ram://` runs as the user.
 - The helper stores `config.json`, `bin/ramdisk`, `Snapshot/`, `TaskLogs/`, and `Overflow/` in `~/Library/Application Support/RamDisk`. Agent configurations point at the `bin/ramdisk` link.
 - The CLI and MCP server send workspace requests through the helper actor. Workspace estimates survive restarts and snapshots. New requests fall back to private SSD storage when the helper, disk, or memory budget is unavailable. `ramdisk capture` also handles mid-stream overflow.
-- T3 Code owns its shared MCP configuration. `AgentIntegrations` reads it. Only an explicit `RAMDISK_T3_TASK_LOGS=1` on the registered server enables temporary APFS volumes for new Antigravity task folders. Keep existing folders and all durable provider state on disk.
-- Volume layout: `agents/<claude|codex|t3code|opencode>/<workspace>`, `builds/`, `caches/`, `tmp/`. `UsageCategory.relativePath` is the source of this layout.
+- T3 Code manages its own shared MCP configuration. `AgentIntegrations` reads it. `RAMDISK_T3_TASK_LOGS=1` and `RAMDISK_ANTIGRAVITY_TASK_LOGS=1` on the respective MCP servers enable temporary APFS volumes for new Antigravity task folders independently. Keep existing folders and all durable provider state on disk.
+- The disk holds `agents/<claude|codex|antigravity|t3code|opencode>/<workspace>`, `builds/`, `caches/` and `tmp/`. `UsageCategory.relativePath` defines this layout.
 
 ## Rules
 
