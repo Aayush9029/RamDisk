@@ -15,6 +15,8 @@ public enum RamDiskCommandLine {
       ramdisk capture [name] [--bytes limit]
                                   Stream stdin to a log, spill to disk and print the final path
       ramdisk remove <path>       Remove an agent workspace from RAM or disk
+      ramdisk workspaces          List the workspaces with their size, age and location
+      ramdisk log [count]         Show the latest workspace events
       ramdisk connect <agent>     Connect claude, codex, antigravity or opencode
       ramdisk disconnect <agent>  Remove the RamDisk MCP server from an agent
       ramdisk mcp                 Run the MCP server on stdio
@@ -97,15 +99,28 @@ public enum RamDiskCommandLine {
                     bytes = value
                     options.removeSubrange(index...(index + 1))
                 }
-                guard options.count <= 1 else { print(usage); return 64 }
+                guard options.count <= 1, options.first?.hasPrefix("-") != true, options.first != "help" else {
+                    print(usage)
+                    return 64
+                }
                 let owner = MCPServer.ownerFolder(clientName: nil, environment: ProcessInfo.processInfo.environment)
                 if command == "capture" {
                     var capture = try await OutputCapture(helper: helper, owner: owner, name: options.first,
                                                           limit: bytes ?? WorkspaceAllocator.defaultRequest)
                     print(try await capture.capture(from: .standardInput))
                 } else {
-                    print(try await helper.route(.create(owner: owner, name: options.first, expectedBytes: bytes)))
+                    print(try await helper.route(.create(owner: owner, name: options.first, expectedBytes: bytes,
+                                                         thread: ProcessInfo.processInfo.environment["T3CODE_THREAD_ID"])))
                 }
+            case "workspaces":
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                let list = try decoder.decode([Workspace].self, from: Data(try await helper.route(.list).utf8))
+                print(list.isEmpty ? "No workspaces." : list.map(line).joined(separator: "\n"))
+            case "log":
+                let support = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)")
+                print(EventLog(support: support).recent(arguments.first.flatMap(Int.init) ?? 40).joined(separator: "\n"))
             case "remove":
                 guard arguments.count == 1, let path = arguments.first else { print(usage); return 64 }
                 print(try await helper.route(.remove(path: path)))
@@ -126,11 +141,27 @@ public enum RamDiskCommandLine {
         }
     }
 
+    private static func line(_ workspace: Workspace) -> String {
+        let idle = max(0, Int(Date().timeIntervalSince(workspace.modified)))
+        let age = idle < 3600 ? "\(idle / 60) min" : idle < 172_800 ? "\(idle / 3600) h" : "\(idle / 86400) d"
+        let columns = [
+            workspace.onRAM == true ? "RAM" : "SSD",
+            ByteFormat.string(workspace.bytes ?? 0).padding(toLength: 9, withPad: " ", startingAt: 0),
+            ("idle " + age).padding(toLength: 12, withPad: " ", startingAt: 0),
+            (workspace.sessionEnded == true ? "session ended" : "").padding(toLength: 13, withPad: " ", startingAt: 0),
+            workspace.path,
+        ]
+        return columns.joined(separator: "  ")
+    }
+
     private static func summary(_ status: HelperStatus) -> String {
         var lines: [String] = []
         if let path = status.disk.mountPath {
             lines.append("\(path)  \(ByteFormat.string(status.disk.used)) of \(ByteFormat.string(status.disk.capacity)) used, holds \(ByteFormat.string(status.disk.memoryHeld)) of memory")
             lines.append("Agent workspace budget  \(ByteFormat.string(status.workspaceBudget ?? 0))")
+            if let workspaces = status.workspaces {
+                lines.append("Workspaces  \(workspaces.onRAM) on RAM, \(workspaces.onDisk) on the SSD (\(ByteFormat.string(workspaces.diskBytes))), \(workspaces.removedIdle) removed as idle")
+            }
             for usage in status.disk.categories where usage.bytes > 0 {
                 lines.append("  \(usage.category.displayName.padding(toLength: 14, withPad: " ", startingAt: 0)) \(ByteFormat.string(usage.bytes))")
             }

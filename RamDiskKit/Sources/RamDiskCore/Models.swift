@@ -115,7 +115,7 @@ public struct DiskConfiguration: Codable, Equatable, Sendable {
         keepContents: Bool = true,
         diskAlertPercent: Int = 90,
         memoryAlerts: Bool = true,
-        workspaceRetentionHours: Int = 0
+        workspaceRetentionHours: Int = 24
     ) {
         self.volumeName = volumeName
         self.sizeBytes = sizeBytes
@@ -257,8 +257,19 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     public var taskLogRoutingEnabled: Bool?
     public var taskLogSources: [String]?
     public var taskLogVolumes: Int?
+    public var workspaces: WorkspaceSummary?
     public var helperBuild = ""
     public var helperPath = ""
+
+    public init() {}
+}
+
+public struct WorkspaceSummary: Codable, Equatable, Sendable {
+    public var onRAM = 0
+    public var onDisk = 0
+    public var diskBytes: UInt64 = 0
+    /// Workspaces that the helper removed for inactivity since it started.
+    public var removedIdle = 0
 
     public init() {}
 }
@@ -291,7 +302,9 @@ package struct HelperStatusReply: Codable {
 }
 
 public enum WorkspaceRequest: Codable, Sendable {
-    case create(owner: String, name: String?, expectedBytes: UInt64?)
+    /// `session` is the process ID of a long-lived client, such as an MCP server.
+    /// `thread` is the T3 Code thread that asked.
+    case create(owner: String, name: String?, expectedBytes: UInt64?, session: Int32? = nil, thread: String? = nil)
     case list
     case remove(path: String)
 }

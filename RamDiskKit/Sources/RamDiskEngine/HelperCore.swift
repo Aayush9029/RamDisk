@@ -40,7 +40,10 @@ public actor HelperCore {
     private var backingProcess: pid_t?
     private var lastScan = Date.distantPast
     private var usedAtLastScan: UInt64 = 0
-    private var lastMaintenance = Date()
+    private var lastMaintenance = Date.distantPast
+    private var lastRightSize = Date.distantPast
+    private var summary = WorkspaceSummary()
+    private let events: EventLog
     private var lastSnapshot = Date()
     private var restoreIncomplete = false
     private var ticks = 0
@@ -51,6 +54,7 @@ public actor HelperCore {
         support = home.appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)")
         self.binaryPath = binaryPath
         workspaces = WorkspaceAllocator(support: support)
+        events = EventLog(support: support)
         taskLogs = TaskLogCache(home: home, support: support)
         integrations = AgentIntegrations(home: home, command: support.appendingPathComponent("bin/ramdisk").path)
     }
@@ -130,12 +134,14 @@ public actor HelperCore {
                 status.lastError = error.localizedDescription
             }
         }
+        if now.timeIntervalSince(lastRightSize) > 60 {
+            lastRightSize = now
+            workspaces.rightSize(now: now)
+            summarizeWorkspaces()
+        }
         if now.timeIntervalSince(lastMaintenance) > 600 {
             lastMaintenance = now
-            let hours = status.configuration.workspaceRetentionHours
-            if hours > 0, let root = status.disk.mountPath {
-                Workspaces.removeIdle(root: root, olderThan: TimeInterval(hours) * 3600)
-            }
+            removeIdleWorkspaces(now: now)
         }
         if status.configuration.keepContents, now.timeIntervalSince(lastSnapshot) > 600 {
             if let failure = saveSnapshot() { status.lastError = failure }
@@ -146,9 +152,83 @@ public actor HelperCore {
 
     func workspace(_ request: WorkspaceRequest) throws -> String {
         refresh()
-        defer { publish() }
-        return try workspaces.perform(request, disk: restoreIncomplete ? DiskState() : status.disk,
-                                      memory: status.memory, additionalReservation: taskReservation)
+        defer {
+            summarizeWorkspaces()
+            publish()
+        }
+        let disk = restoreIncomplete ? DiskState() : status.disk
+        var removed: [String: Any]?
+        if case .remove(let path) = request, let root = workspaces.root(of: path, disk: disk) {
+            removed = Self.fields(Workspaces.list(root: root, onRAM: root == disk.mountPath).first { $0.path == path })
+        }
+        let budget = workspaces.budget(disk: disk, memory: status.memory, additionalReservation: taskReservation)
+        let result = try workspaces.perform(request, disk: disk, memory: status.memory, additionalReservation: taskReservation)
+        switch request {
+        case let .create(owner, _, expectedBytes, session, thread):
+            if let session = session.flatMap(WorkspaceSession.init(pid:)) { Workspaces.mark(result, session: session) }
+            if let thread { Workspaces.mark(result, thread: thread) }
+            let onRAM = disk.mountPath.map { result.hasPrefix($0 + "/") } ?? false
+            var fields: [String: Any] = [
+                "owner": owner, "name": URL(fileURLWithPath: result).lastPathComponent, "onRAM": onRAM,
+                "expectedBytes": expectedBytes ?? WorkspaceAllocator.defaultRequest,
+            ]
+            if !onRAM { fields["reason"] = WorkspaceAllocator.fallbackReason(disk: disk, memory: status.memory, budget: budget) }
+            events.record("create", fields)
+        case .remove:
+            if let removed { events.record("remove", removed) }
+        case .list:
+            break
+        }
+        return result
+    }
+
+    private static func fields(_ workspace: Workspace?) -> [String: Any]? {
+        guard let workspace else { return nil }
+        var fields: [String: Any] = [
+            "owner": workspace.owner, "name": workspace.name, "onRAM": workspace.onRAM ?? false, "bytes": workspace.bytes ?? 0,
+        ]
+        if let expected = workspace.expectedBytes { fields["expectedBytes"] = expected }
+        return fields
+    }
+
+    private var workspaceRoots: [(path: String, onRAM: Bool)] {
+        var roots = [(path: workspaces.overflow, onRAM: false)]
+        if !restoreIncomplete, let root = status.disk.mountPath { roots.append((path: root, onRAM: true)) }
+        return roots
+    }
+
+    private func removeIdleWorkspaces(now: Date) {
+        let hours = status.configuration.workspaceRetentionHours
+        guard hours > 0 else { return }
+        let threads = T3Threads.database(home: FileManager.default.homeDirectoryForCurrentUser)
+        for root in workspaceRoots {
+            let idle = Workspaces.removeIdle(root: root.path, retentionHours: hours, now: now).map { ("removeIdle", $0) }
+            let deleted = Workspaces.removeDeletedThreads(root: root.path, database: threads, now: now).map { ("removeThreadDeleted", $0) }
+            for (event, workspace) in idle + deleted {
+                var fields = Self.fields(workspace) ?? [:]
+                fields["onRAM"] = root.onRAM
+                fields["idleSeconds"] = Int(now.timeIntervalSince(workspace.modified))
+                fields["sessionEnded"] = workspace.sessionEnded ?? false
+                events.record(event, fields)
+                summary.removedIdle += 1
+            }
+        }
+        summarizeWorkspaces()
+    }
+
+    private func summarizeWorkspaces() {
+        summary.onRAM = 0
+        summary.onDisk = 0
+        summary.diskBytes = 0
+        for root in workspaceRoots {
+            let items = UsageScanner.items(root: root.path).filter { Workspaces.isWorkspace(root: root.path, path: $0.url.path) }
+            if root.onRAM {
+                summary.onRAM = items.count
+            } else {
+                summary.onDisk = items.count
+                summary.diskBytes = items.reduce(0) { $0 + (UsageScanner.size(of: $1.url) ?? 0) }
+            }
+        }
     }
 
     func handle(_ command: HelperCommand) -> String? {
@@ -202,9 +282,17 @@ public actor HelperCore {
             status.lastError = nil
             return nil
         case .quit:
-            if let failure = drainTaskLogs() { return failure }
-            // launchd starts the new build at the next XPC call. The RAM disk stays mounted.
-            if status.configuration.keepContents, status.disk.isMounted, let failure = saveSnapshot() { return failure }
+            // launchd starts the new build at the next XPC call. The RAM disk stays mounted,
+            // so a job that writes during the copy does not block an update.
+            var failure = drainTaskLogs()
+            if failure == nil, status.configuration.keepContents, status.disk.isMounted, let saveFailure = saveSnapshot(),
+               saveFailure != Snapshot.FilesChanged().localizedDescription {
+                failure = saveFailure
+            }
+            if let failure {
+                events.record("quitBlocked", ["reason": failure])
+                return failure
+            }
             Task {
                 try? await Task.sleep(for: .milliseconds(100))
                 exit(0)
@@ -440,6 +528,7 @@ public actor HelperCore {
         status.taskLogRoutingEnabled = !taskLogSources.isEmpty
         status.taskLogSources = taskLogSources.map(\.rawValue).sorted()
         status.taskLogVolumes = taskLogs.count
+        status.workspaces = summary
         box.set(status)
     }
 

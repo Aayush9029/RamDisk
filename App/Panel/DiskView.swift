@@ -170,11 +170,16 @@ private struct StatusLine: View {
             } else {
                 Image(systemName: "memorychip")
                     .foregroundStyle(.secondary)
-                Text("\(ByteFormat.string(budget)) available for new workspaces")
+                Text(Self.availability(budget: budget, workspaces: model.status.workspaces))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private static func availability(budget: UInt64, workspaces: WorkspaceSummary?) -> String {
+        guard let workspaces, workspaces.onDisk > 0 else { return "\(ByteFormat.string(budget)) available for new workspaces" }
+        return "\(ByteFormat.string(budget)) available · \(ByteFormat.string(workspaces.diskBytes)) of workspaces on the SSD"
     }
 
     private func label(_ text: String) -> some View {

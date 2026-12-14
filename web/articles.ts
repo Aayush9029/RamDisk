@@ -30,6 +30,7 @@ export const articles: Article[] = [
     <h2>Connect one agent</h2>
     <p>Open the menu marked with three dots, then Settings and Agents. Turn on your agent. For <a href="@root@blog/t3-code/">T3 Code</a>, use Copy Setup and paste that request into a local thread. Open a new session after connecting.</p>
     <p>RamDisk uses the Model Context Protocol, or MCP, to give the agent a few tools. It can check space, request a folder, list workspaces and remove a folder when it finishes.</p>
+    <p>An agent can forget a folder. RamDisk removes a folder after a day without changes, or after 6 hours when its session ended. When you delete a T3 Code thread, its folders go after 10 minutes. Choose the period in <strong>Settings → Agents</strong>. Run <code>ramdisk workspaces</code> to list the folders and <code>ramdisk log</code> to read the history.</p>
     ${screenshot("agents", "The Agents pane shows which connections are ready.")}
     <h2>Check the path yourself</h2>
     ${example}

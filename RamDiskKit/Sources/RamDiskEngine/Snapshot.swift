@@ -45,7 +45,8 @@ struct Snapshot {
     }
 
     private func matches(_ source: String, _ destination: String) throws -> Bool {
-        try sync(source, destination, options: ["--dry-run", "--itemize-changes", "--delete"]).isEmpty
+        try sync(source, destination, options: ["--dry-run", "--itemize-changes", "--delete"])
+            .split(separator: "\n").allSatisfy { $0.hasPrefix("skipping non-regular file") }
             && Workspaces.reservations(root: source, relative: true) == Workspaces.reservations(root: destination, relative: true)
     }
 
@@ -53,7 +54,8 @@ struct Snapshot {
     private func sync(_ source: String, _ destination: String, options: [String]) throws -> String {
         let excludes = DiskManager.reservedNames.sorted().map { "--exclude=/\($0)" }
         // A noowners APFS volume can report a different group for a hard-linked backup file.
-        let result = Shell.run("/usr/bin/rsync", ["-acx", "--no-group"] + options + excludes + [source + "/", destination + "/"])
+        // An agent can leave a socket or a pipe in its workspace. rsync cannot copy them, and a backup does not need them.
+        let result = Shell.run("/usr/bin/rsync", ["-acx", "--no-group", "--no-specials", "--no-devices"] + options + excludes + [source + "/", destination + "/"])
         guard result.succeeded else { throw Failure("File copy failed. \(result.message)") }
         return result.output
     }

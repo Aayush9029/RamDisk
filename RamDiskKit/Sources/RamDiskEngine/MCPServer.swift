@@ -42,12 +42,14 @@ extension HelperBackend {
 public struct MCPServer: Sendable {
     static let instructions = """
     Use ramdisk_create_workspace for disposable agent scratch such as bounded command logs, temporary files, \
-    and reproducible caches. Give expectedBytes for the peak size. Use the returned absolute path. \
+    and reproducible caches. Give a realistic expectedBytes for the peak size: a high estimate sends other work to disk. \
+    Use one workspace for each task, and use the returned absolute path. \
     A new workspace falls back to the normal disk when RAM is unavailable or low. A file already open cannot spill. \
     Keep source, clones, worktrees, databases, credentials, transcripts, deliverables and large or unbounded builds \
     on normal storage. Never move an existing directory or set a global temporary directory. Bound noisy command output \
     by bytes before it enters a task log. Pipe long output to "$HOME/Library/Application Support/RamDisk/bin/ramdisk" \
     capture to spill it to disk mid-stream. Remove only your own workspace with ramdisk_remove_workspace after use. \
+    RamDisk deletes a workspace that stays idle after its session ends, so move each file that you must keep. \
     Never mount or eject the disk.
     """
 
@@ -127,7 +129,7 @@ public struct MCPServer: Sendable {
                 "expectedBytes": ["type": "integer", "minimum": 1, "description": "Peak space needed in bytes. Defaults to 256 MiB."],
             ]
         ),
-        tool("ramdisk_list_workspaces", "Lists RAM and overflow workspaces, newest first."),
+        tool("ramdisk_list_workspaces", "Lists RAM and overflow workspaces with their size, newest first."),
         tool(
             "ramdisk_remove_workspace",
             "Deletes one agent workspace and its contents from RAM or disk.",
@@ -167,7 +169,8 @@ public struct MCPServer: Sendable {
                       let size = UInt64(number.stringValue), size > 0 else { throw WorkspaceError.invalidSize }
                 bytes = size
             }
-            return try await backend.route(.create(owner: owner.get(), name: arguments["name"] as? String, expectedBytes: bytes))
+            return try await backend.route(.create(owner: owner.get(), name: arguments["name"] as? String, expectedBytes: bytes,
+                                                   session: getpid(), thread: environment["T3CODE_THREAD_ID"]))
         case "ramdisk_list_workspaces":
             return try await backend.route(.list)
         case "ramdisk_remove_workspace":

@@ -7,6 +7,59 @@ public struct Workspace: Codable, Equatable, Sendable {
     public var path: String
     public var owner: String
     public var modified: Date
+    public var bytes: UInt64?
+    public var expectedBytes: UInt64?
+    public var onRAM: Bool?
+    public var sessionEnded: Bool?
+    public var thread: String?
+}
+
+/// The process that asked for a workspace. The start time guards against a reused process ID.
+struct WorkspaceSession: Equatable {
+    var pid: Int32
+    var started: UInt64
+
+    init?(pid: Int32) {
+        guard let started = Self.startTime(of: pid) else { return nil }
+        self.pid = pid
+        self.started = started
+    }
+
+    init?(_ text: String) {
+        let parts = text.split(separator: ":")
+        guard parts.count == 2, let pid = Int32(parts[0]), let started = UInt64(parts[1]) else { return nil }
+        self.pid = pid
+        self.started = started
+    }
+
+    var text: String { "\(pid):\(started)" }
+    var isAlive: Bool { Self.startTime(of: pid) == started }
+
+    private static func startTime(of pid: Int32) -> UInt64? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info.pbi_start_tvsec
+    }
+}
+
+public enum WorkspacePolicy {
+    /// A workspace whose session ended goes after this period without changes.
+    public static let orphanGrace: TimeInterval = 6 * 3600
+    static let activeWindow: TimeInterval = 900
+    static let idleHeadroom: UInt64 = 32 << 20
+
+    static func shouldRemove(idle: TimeInterval, sessionEnded: Bool, retentionHours: Int) -> Bool {
+        guard retentionHours > 0 else { return false }
+        let limit = TimeInterval(retentionHours) * 3600
+        return idle > (sessionEnded ? min(orphanGrace, limit) : limit)
+    }
+
+    /// `disk.free` already excludes the bytes in use, so a workspace holds only the rest of its estimate.
+    static func heldBytes(expected: UInt64, used: UInt64, idle: TimeInterval) -> UInt64 {
+        let rest = expected > used ? expected - used : 0
+        return idle < activeWindow ? rest : min(rest, max(idleHeadroom, used / 4))
+    }
 }
 
 public enum WorkspaceError: LocalizedError, Equatable {
@@ -53,6 +106,37 @@ enum PrivateDirectory {
 public enum Workspaces {
     static let owners = Set(AgentKind.allCases.map(\.folderName) + ["other"])
     private static let sizeAttribute = "com.optimalapps.RamDisk.expectedBytes"
+    private static let sessionAttribute = "com.optimalapps.RamDisk.session"
+    private static let threadAttribute = "com.optimalapps.RamDisk.thread"
+
+    static func mark(_ path: String, session: WorkspaceSession) {
+        let value = Array(session.text.utf8)
+        setxattr(path, sessionAttribute, value, value.count, 0, XATTR_NOFOLLOW)
+    }
+
+    static func session(of path: String) -> WorkspaceSession? {
+        text(of: path, sessionAttribute).flatMap(WorkspaceSession.init)
+    }
+
+    static func mark(_ path: String, thread: String) {
+        guard T3Threads.isThreadID(thread) else { return }
+        let value = Array(thread.utf8)
+        setxattr(path, threadAttribute, value, value.count, 0, XATTR_NOFOLLOW)
+    }
+
+    private static func text(of path: String, _ attribute: String) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 128)
+        let length = getxattr(path, attribute, &buffer, buffer.count, 0, XATTR_NOFOLLOW)
+        return length > 0 ? String(decoding: buffer.prefix(length), as: UTF8.self) : nil
+    }
+
+    /// Removes the workspaces of deleted T3 Code threads. A workspace with a recent change stays, because a process can still use it.
+    @discardableResult
+    static func removeDeletedThreads(root: String, database: String, now: Date = Date()) -> [Workspace] {
+        let candidates = list(root: root).filter { $0.thread != nil && now.timeIntervalSince($0.modified) > T3Threads.undoWindow }
+        let deleted = T3Threads.deleted(among: Set(candidates.compactMap(\.thread)), database: database)
+        return candidates.filter { deleted.contains($0.thread ?? "") && (try? remove(root: root, path: $0.path)) != nil }
+    }
 
     public static func slug(_ name: String?) -> String {
         let source = (name ?? "").lowercased()
@@ -139,11 +223,14 @@ public enum Workspaces {
         return result
     }
 
-    public static func list(root: String) -> [Workspace] {
-        paths(root: root).map { path in
+    public static func list(root: String, onRAM: Bool? = nil) -> [Workspace] {
+        let expected = reservations(root: root)
+        return paths(root: root).map { path in
             let url = URL(fileURLWithPath: path)
             return Workspace(name: url.lastPathComponent, path: path, owner: url.deletingLastPathComponent().lastPathComponent,
-                             modified: lastActivity(of: path))
+                             modified: lastActivity(of: path), bytes: UsageScanner.size(of: url), expectedBytes: expected[path],
+                             onRAM: onRAM, sessionEnded: session(of: path).map { !$0.isAlive },
+                             thread: text(of: path, threadAttribute))
         }.sorted { $0.modified > $1.modified }
     }
 
@@ -152,16 +239,17 @@ public enum Workspaces {
         try FileManager.default.removeItem(atPath: path)
     }
 
+    /// Removes the workspaces that the policy no longer keeps, and returns them.
     @discardableResult
-    public static func removeIdle(root: String, olderThan interval: TimeInterval, now: Date = Date()) -> Int {
-        var removed = 0
-        for workspace in list(root: root) where now.timeIntervalSince(workspace.modified) > interval {
-            if (try? remove(root: root, path: workspace.path)) != nil { removed += 1 }
+    public static func removeIdle(root: String, retentionHours: Int, now: Date = Date()) -> [Workspace] {
+        list(root: root).filter { workspace in
+            WorkspacePolicy.shouldRemove(idle: now.timeIntervalSince(workspace.modified),
+                                         sessionEnded: workspace.sessionEnded ?? false, retentionHours: retentionHours)
+                && (try? remove(root: root, path: workspace.path)) != nil
         }
-        return removed
     }
 
-    private static func lastActivity(of path: String) -> Date {
+    static func lastActivity(of path: String) -> Date {
         let root = URL(fileURLWithPath: path)
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isSymbolicLinkKey]
         var newest = (try? root.resourceValues(forKeys: keys))?.contentModificationDate ?? .distantFuture
@@ -182,6 +270,7 @@ struct WorkspaceAllocator {
     static let defaultRequest: UInt64 = 256 << 20
     let support: URL
     private var reservations: [String: UInt64] = [:]
+    private var held: [String: UInt64] = [:]
     private var loadedRoot: String?
 
     init(support: URL) {
@@ -195,12 +284,33 @@ struct WorkspaceAllocator {
         return try allocator.perform(request, disk: DiskState(), memory: MemoryStats())
     }
 
-    private var overflow: String { support.appendingPathComponent("Overflow").path }
+    var overflow: String { support.appendingPathComponent("Overflow").path }
+
+    func root(of path: String, disk: DiskState) -> String? {
+        [disk.mountPath, overflow].compactMap { $0 }.first { Workspaces.isWorkspace(root: $0, path: path) }
+    }
+
+    /// An idle workspace keeps a small part of its estimate, so one large estimate does not send later work to the SSD.
+    mutating func rightSize(now: Date = Date()) {
+        held = [:]
+        for (path, expected) in reservations {
+            let used = UsageScanner.size(of: URL(fileURLWithPath: path)) ?? 0
+            held[path] = WorkspacePolicy.heldBytes(expected: expected, used: used,
+                                                   idle: now.timeIntervalSince(Workspaces.lastActivity(of: path)))
+        }
+    }
+
+    static func fallbackReason(disk: DiskState, memory: MemoryStats, budget: UInt64) -> String {
+        if !disk.isMounted { return "the RAM disk is not mounted" }
+        if memory.pressure != .normal { return "memory pressure" }
+        return budget == 0 ? "no free RAM budget" : "the request is larger than the RAM budget"
+    }
 
     mutating func budget(disk: DiskState, memory: MemoryStats, additionalReservation: UInt64 = 0) -> UInt64 {
         if disk.mountPath != loadedRoot {
             loadedRoot = disk.mountPath
             reservations = loadedRoot.map { Workspaces.reservations(root: $0) } ?? [:]
+            held = [:]
         }
         guard disk.isMounted, let root = disk.mountPath, memory.pressure == .normal, memory.total > 0 else { return 0 }
         let freeMemory = memory.total - memory.used
@@ -210,14 +320,14 @@ struct WorkspaceAllocator {
         var available = min(disk.free - diskMargin, freeMemory - memoryMargin)
         available -= min(available, additionalReservation)
         reservations = reservations.filter { Workspaces.isWorkspace(root: root, path: $0.key) }
-        for size in reservations.values { available -= min(available, size) }
+        for (path, size) in reservations { available -= min(available, held[path] ?? size) }
         return available
     }
 
     mutating func perform(_ request: WorkspaceRequest, disk: DiskState, memory: MemoryStats, additionalReservation: UInt64 = 0) throws -> String {
         let roots = [disk.mountPath, overflow].compactMap { $0 }
         switch request {
-        case let .create(owner, name, expectedBytes):
+        case let .create(owner, name, expectedBytes, _, _):
             let size = expectedBytes ?? Self.defaultRequest
             guard size > 0 else { throw WorkspaceError.invalidSize }
             if let root = disk.mountPath, size <= budget(disk: disk, memory: memory, additionalReservation: additionalReservation),
@@ -237,7 +347,7 @@ struct WorkspaceAllocator {
             guard free > size, free - size >= DiskConfiguration.gigabyte else { throw WorkspaceError.insufficientSpace }
             return try Workspaces.create(root: overflow, owner: owner, name: name, expectedBytes: size)
         case .list:
-            let folders = roots.flatMap { Workspaces.list(root: $0) }.sorted { $0.modified > $1.modified }
+            let folders = roots.flatMap { Workspaces.list(root: $0, onRAM: $0 == disk.mountPath) }.sorted { $0.modified > $1.modified }
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
@@ -248,6 +358,7 @@ struct WorkspaceAllocator {
             }
             try Workspaces.remove(root: root, path: path)
             reservations[path] = nil
+            held[path] = nil
             return "Removed \(path)"
         }
     }

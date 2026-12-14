@@ -34,6 +34,7 @@ final class AppModel {
     private var pollTask: Task<Void, Never>?
     private var consecutiveFailures = 0
     private var didRequestHelperRestart = false
+    private var nextHelperUpdate = Date.distantPast
     private var didTryRegistration = false
     private var didTryRecovery = false
 
@@ -123,8 +124,9 @@ final class AppModel {
                 restartHelper()
                 return
             }
-            if !didRequestHelperRestart, new.helperBuild != helper.bundledBuild() {
-                didRequestHelperRestart = true
+            if new.helperBuild != helper.bundledBuild(), Date() >= nextHelperUpdate {
+                // A busy task log cancels the quit, so the app asks again until the new build runs.
+                nextHelperUpdate = Date().addingTimeInterval(300)
                 try? await helper.run(.quit)
                 return
             }

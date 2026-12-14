@@ -20,7 +20,7 @@ My Mac averaged **557 GB of SSD writes a day** over 12 days. That included every
 2. In **Settings → Agents**, connect Codex, Claude Code, Antigravity or OpenCode. For T3 Code, click **Copy Setup** and paste the request into a local thread.
 3. Use **Copy Prompt** in a new session. The agent can now ask for a temporary folder.
 
-New folders use the SSD when RAM is low. Growing logs can switch to the SSD with [`ramdisk capture`](https://aayush9029.github.io/RamDisk/blog/capture-logs/). Ordinary open files stay where they started.
+RamDisk removes a folder that an agent leaves idle for a day, or for 6 hours after its session ends. When you delete a T3 Code thread, its folders go too. New folders use the SSD when RAM is low. Growing logs can switch to the SSD with [`ramdisk capture`](https://aayush9029.github.io/RamDisk/blog/capture-logs/). Ordinary open files stay where they started.
 
 **Keep Contents** saves changes every ten minutes and before a safe eject. A crash can lose recent changes. Keep important files on disk.
 

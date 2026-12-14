@@ -12,7 +12,7 @@ struct AgentsPane: View {
     Use ramdisk_create_workspace for disposable output and give the estimated peak size in bytes. \
     Keep code, repositories, chat history, databases, secrets, builds and deliverables on permanent storage. \
     For verbose commands, use pipefail and pipe output to "\(command)" capture. Read only a byte-limited excerpt from the returned path. \
-    Remove only your own scratch directory with ramdisk_remove_workspace when finished. Do not mount or eject the disk.
+    Use one scratch directory for each task and remove it with ramdisk_remove_workspace when finished. Do not mount or eject the disk.
     """
 
     private static let t3Setup = """
@@ -46,7 +46,7 @@ struct AgentsPane: View {
             SettingsPanel {
                 SettingsControlRow(
                     title: "Remove Idle Workspaces",
-                    description: "Delete temporary folders on the RAM disk after the selected period of inactivity.",
+                    description: "Delete an agent’s temporary folder after this period without changes. A folder whose session ended goes after 6 hours, and a folder of a deleted T3 Code thread goes after 10 minutes.",
                     symbol: "trash",
                     tint: .red
                 ) {

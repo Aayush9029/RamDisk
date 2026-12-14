@@ -247,15 +247,76 @@ private func write(_ bytes: Int, to url: URL) throws {
         #expect(Workspaces.list(root: root.path).isEmpty)
     }
 
-    @Test func removeIdleKeepsRecentWorkspaces() throws {
+    @Test func idleRemovalKeepsRecentWorkspacesAndIsShorterAfterTheSessionEnds() throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
-        let old = try Workspaces.create(root: root.path, owner: "claude", name: "old")
-        let recent = try Workspaces.create(root: root.path, owner: "claude", name: "recent")
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: old)
+        let make = { try Workspaces.create(root: root.path, owner: "claude", name: $0) }
+        let (old, recent, orphan, live) = (try make("old"), try make("recent"), try make("orphan"), try make("live"))
+        var ended = try #require(WorkspaceSession(pid: getpid()))
+        ended.started -= 1
+        Workspaces.mark(orphan, session: ended)
+        Workspaces.mark(live, session: try #require(WorkspaceSession(pid: getpid())))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -30 * 3600)], ofItemAtPath: old)
+        for path in [orphan, live] {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -8 * 3600)], ofItemAtPath: path)
+        }
 
-        #expect(Workspaces.removeIdle(root: root.path, olderThan: 3600) == 1)
-        #expect(Workspaces.list(root: root.path).map(\.path) == [recent])
+        #expect(Workspaces.removeIdle(root: root.path, retentionHours: 0).isEmpty)
+        #expect(Set(Workspaces.removeIdle(root: root.path, retentionHours: 24).map(\.path)) == [old, orphan])
+        #expect(Set(Workspaces.list(root: root.path).map(\.path)) == [recent, live])
+    }
+
+    @Test func onlyWorkspacesOfDeletedThreadsWithADeletedRootAreRemoved() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ids = ["import:claudeAgent:" + UUID().uuidString.lowercased()] + (1..<5).map { _ in UUID().uuidString.lowercased() }
+        let (gone, live, child, recent, justDeleted) = (ids[0], ids[1], ids[2], ids[3], ids[4])
+        let database = root.appendingPathComponent("state.sqlite").path
+        let row = { (id: String, parent: String, deleted: String) in
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('\(id)', \(deleted), '{\"lineage\":{\"rootThreadId\":\"\(parent)\"}}');"
+        }
+        let old = "'2026-01-01T00:00:00.000Z'"
+        let sql = "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT, payload_json TEXT);"
+            + row(gone, gone, old) + row(live, live, "NULL") + row(child, live, old) + row(recent, recent, old)
+            + row(justDeleted, justDeleted, "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+        let sqlite = Process()
+        sqlite.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        sqlite.arguments = [database, sql]
+        try sqlite.run()
+        sqlite.waitUntilExit()
+
+        var paths: [String: String] = [:]
+        for id in ids + ["it's", UUID().uuidString.lowercased()] {
+            let path = try Workspaces.create(root: root.path, owner: "t3code", name: "job")
+            Workspaces.mark(path, thread: id)
+            if id != recent {
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: path)
+            }
+            paths[id] = path
+        }
+
+        #expect(Workspaces.removeDeletedThreads(root: root.path, database: root.path + "/missing.sqlite").isEmpty)
+        #expect(Workspaces.removeDeletedThreads(root: root.path, database: database).map(\.path) == [paths[gone]])
+        #expect(Workspaces.list(root: root.path).count == 6)
+    }
+
+    @Test func anIdleWorkspaceReleasesTheUnusedPartOfItsEstimate() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var allocator = WorkspaceAllocator(support: root.appendingPathComponent("Support"))
+        var disk = DiskState()
+        disk.isMounted = true
+        disk.mountPath = root.path
+        disk.capacity = 1 << 30
+        var memory = MemoryStats()
+        memory.total = 16 << 30
+        let request = WorkspaceRequest.create(owner: "t3code", name: "test", expectedBytes: 600 << 20)
+        let first = try allocator.perform(request, disk: disk, memory: memory)
+        allocator.rightSize()
+        #expect(try allocator.perform(request, disk: disk, memory: memory).contains("/Overflow/"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: first)
+        allocator.rightSize()
+        #expect(try allocator.perform(request, disk: disk, memory: memory).hasPrefix(root.path + "/agents/"))
     }
 
     @Test func linkedOwnerCannotRedirectCreatesOrDeletesToSource() throws {
@@ -438,6 +499,21 @@ private actor FakeBackend: HelperBackend {
         let path = try allocator.perform(.create(owner: "t3code", name: "next", expectedBytes: 400 << 20),
                                          disk: disk, memory: memory)
         #expect(path.hasPrefix(root.path + "/Overflow/"))
+    }
+
+    @Test func aSocketOrPipeInAWorkspaceDoesNotBlockTheBackup() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = root.appendingPathComponent("Disk")
+        try write(10, to: disk.appendingPathComponent("agents/t3code/job-123abc/output.log"))
+        #expect(mkfifo(disk.appendingPathComponent("agents/t3code/job-123abc/player.pipe").path, 0o600) == 0)
+        let snapshot = Snapshot(url: root.appendingPathComponent("Snapshot"))
+        try snapshot.save(from: disk.path)
+        try snapshot.save(from: disk.path)
+        let restored = root.appendingPathComponent("Restored")
+        try FileManager.default.createDirectory(at: restored, withIntermediateDirectories: false)
+        try snapshot.restore(to: restored.path)
+        #expect(try Data(contentsOf: restored.appendingPathComponent("agents/t3code/job-123abc/output.log")).count == 10)
     }
 
     @Test func failedSaveKeepsLastVerifiedCopyIncludingSameSizeRewrites() throws {
