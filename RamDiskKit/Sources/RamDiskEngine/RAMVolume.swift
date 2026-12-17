@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-struct RAMVolume {
+struct RAMVolume: Sendable {
     let device: String
     let uuid: String
     let name: String
@@ -79,13 +79,13 @@ struct RAMVolume {
         guard result.succeeded else { throw DiskError.ejectFailed(result.message) }
     }
 
-    func finishSaving(root: String, snapshot: Snapshot) throws {
+    func finishSaving(root: String, snapshot: Snapshot, cancellation: CancellationToken? = nil) throws {
         guard try Self.mountedDevices(root: root)[root] == device else { throw DiskError.notMounted }
         try EjectGuard.unmount(device, path: root)
         do {
             try mount(readOnly: true)
             guard try Self.mountedDevices(root: root)[root] == device else { throw DiskError.notMounted }
-            try snapshot.save(from: root)
+            try snapshot.save(from: root, cancellation: cancellation)
         } catch {
             try? makeWritable(root: root)
             throw error

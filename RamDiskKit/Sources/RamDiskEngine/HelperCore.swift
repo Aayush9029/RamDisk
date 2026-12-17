@@ -1,5 +1,6 @@
 import Foundation
 import RamDiskCore
+import Synchronization
 
 /// Holds the last published status. XPC status calls read it without a wait for the actor, so the UI stays live during a long operation.
 final class StatusBox: @unchecked Sendable {
@@ -26,10 +27,22 @@ final class StatusBox: @unchecked Sendable {
 }
 
 public actor HelperCore {
-    let box = StatusBox()
+    private enum SnapshotOutcome: Sendable {
+        case succeeded, cancelled, filesChanged
+        case timedOut(String)
+        case failed(String)
+    }
+
+    nonisolated let box = StatusBox()
     private var status = HelperStatus()
+    private let home: URL
     private let support: URL
     private let binaryPath: String
+    private let rsyncPath: String
+    private let snapshotSyncTimeout: TimeInterval
+    private let snapshotVerifyTimeout: TimeInterval
+    private let diskLookup: @Sendable (String) -> MountedDisk?
+    private let backingProcessLookup: @Sendable (String) -> pid_t?
     private let integrations: AgentIntegrations
     private var agentChangeDates: [URL: Date]?
     private var workspaces: WorkspaceAllocator
@@ -48,15 +61,45 @@ public actor HelperCore {
     private var restoreIncomplete = false
     private var ticks = 0
     private var hasConfiguration = false
+    private let snapshotCancel = Mutex<CancellationToken?>(nil)
+    private var activeSnapshot: (id: UUID, task: Task<SnapshotOutcome, Never>)?
+    private var commandInFlight = false
+    private var commandWaiters: [CheckedContinuation<Void, Never>] = []
+    private var tickTask: Task<Void, Never>?
 
     public init(binaryPath: String) {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        support = home.appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)")
+        let support = home.appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)")
+        self.init(binaryPath: binaryPath, home: home, support: support)
+    }
+
+    init(
+        binaryPath: String,
+        home: URL,
+        support: URL,
+        rsyncPath: String = "/usr/bin/rsync",
+        snapshotSyncTimeout: TimeInterval = Snapshot.defaultTimeout,
+        snapshotVerifyTimeout: TimeInterval = Snapshot.matchTimeout,
+        diskLookup: @escaping @Sendable (String) -> MountedDisk? = { DiskManager.mounted(name: $0) },
+        backingProcessLookup: @escaping @Sendable (String) -> pid_t? = { DiskManager.backingProcess(mountPath: $0) }
+    ) {
+        self.home = home
+        self.support = support
         self.binaryPath = binaryPath
+        self.rsyncPath = rsyncPath
+        self.snapshotSyncTimeout = snapshotSyncTimeout
+        self.snapshotVerifyTimeout = snapshotVerifyTimeout
+        self.diskLookup = diskLookup
+        self.backingProcessLookup = backingProcessLookup
         workspaces = WorkspaceAllocator(support: support)
         events = EventLog(support: support)
         taskLogs = TaskLogCache(home: home, support: support)
         integrations = AgentIntegrations(home: home, command: support.appendingPathComponent("bin/ramdisk").path)
+    }
+
+    public nonisolated func cancelActiveSnapshot() {
+        let token = snapshotCancel.withLock { $0 }
+        token?.cancel()
     }
 
     // MARK: - Lifecycle
@@ -68,7 +111,7 @@ public actor HelperCore {
         hasConfiguration = loadConfiguration()
         status.helperBuild = RamDiskConstants.buildStamp(ofExecutableAt: binaryPath)
         status.helperPath = binaryPath
-        if let name = try? String(contentsOf: mountedNameURL, encoding: .utf8), DiskManager.mounted(name: name) != nil {
+        if let name = try? String(contentsOf: mountedNameURL, encoding: .utf8), diskLookup(name) != nil {
             activeName = name
         }
         refreshAgents()
@@ -80,28 +123,34 @@ public actor HelperCore {
         }
         publish()
 
-        Task {
-            while true {
+        tickTask?.cancel()
+        tickTask = Task { [weak self] in
+            while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                tick()
+                guard !Task.isCancelled, let self else { return }
+                await self.tick()
             }
         }
     }
 
-    public func shutdown() {
-        if let root = status.disk.mountPath {
-            try? taskLogs.drain(root: root)
+    public func shutdown() async {
+        tickTask?.cancel()
+        tickTask = nil
+        await cancelAndWaitForSnapshot()
+        if status.disk.mountPath != nil {
+            _ = await drainTaskLogs()
         }
         if status.configuration.keepContents, status.disk.isMounted {
-            saveSnapshot()
+            _ = await saveSnapshot(ignoreFilesChanged: true, timeout: 10)
         }
     }
 
     private func tick() {
         ticks += 1
+        if isTransitioningDisk { return }
         refresh()
         if ticks % 5 == 0 { refreshAgents() }
-        if status.disk.isMounted, !restoreIncomplete {
+        if status.disk.isMounted, !restoreIncomplete, !commandInFlight {
             let isWatched = box.secondsSincePoll < 6
             let age = Date().timeIntervalSince(lastScan)
             // A large change since the last scan would show as system space, so a watched disk scans again soon.
@@ -143,20 +192,22 @@ public actor HelperCore {
             lastMaintenance = now
             removeIdleWorkspaces(now: now)
         }
-        if status.configuration.keepContents, now.timeIntervalSince(lastSnapshot) > 600 {
-            if let failure = saveSnapshot() { status.lastError = failure }
+        if status.configuration.keepContents, activeSnapshot == nil, !commandInFlight, now.timeIntervalSince(lastSnapshot) > 600 {
+            startBackgroundSnapshot(now: now)
         }
     }
 
     // MARK: - Commands
 
     func workspace(_ request: WorkspaceRequest) throws -> String {
-        refresh()
+        if !isTransitioningDisk {
+            refresh()
+        }
         defer {
             summarizeWorkspaces()
             publish()
         }
-        let disk = restoreIncomplete ? DiskState() : status.disk
+        let disk = (restoreIncomplete || isTransitioningDisk) ? DiskState() : status.disk
         var removed: [String: Any]?
         if case .remove(let path) = request, let root = workspaces.root(of: path, disk: disk) {
             removed = Self.fields(Workspaces.list(root: root, onRAM: root == disk.mountPath).first { $0.path == path })
@@ -193,14 +244,14 @@ public actor HelperCore {
 
     private var workspaceRoots: [(path: String, onRAM: Bool)] {
         var roots = [(path: workspaces.overflow, onRAM: false)]
-        if !restoreIncomplete, let root = status.disk.mountPath { roots.append((path: root, onRAM: true)) }
+        if !restoreIncomplete, !isTransitioningDisk, let root = status.disk.mountPath { roots.append((path: root, onRAM: true)) }
         return roots
     }
 
     private func removeIdleWorkspaces(now: Date) {
         let hours = status.configuration.workspaceRetentionHours
         guard hours > 0 else { return }
-        let threads = T3Threads.database(home: FileManager.default.homeDirectoryForCurrentUser)
+        let threads = T3Threads.database(home: home)
         for root in workspaceRoots {
             let idle = Workspaces.removeIdle(root: root.path, retentionHours: hours, now: now).map { ("removeIdle", $0) }
             let deleted = Workspaces.removeDeletedThreads(root: root.path, database: threads, now: now).map { ("removeThreadDeleted", $0) }
@@ -231,7 +282,39 @@ public actor HelperCore {
         }
     }
 
-    func handle(_ command: HelperCommand) -> String? {
+    private var isTransitioningDisk: Bool {
+        switch status.activity {
+        case .creating, .ejecting, .restoringSnapshot: true
+        default: false
+        }
+    }
+
+    private func beginCommand() async {
+        if commandInFlight {
+            await withCheckedContinuation { continuation in
+                commandWaiters.append(continuation)
+            }
+            return
+        }
+        commandInFlight = true
+    }
+
+    private func endCommand() {
+        if commandWaiters.isEmpty {
+            commandInFlight = false
+        } else {
+            commandWaiters.removeFirst().resume()
+        }
+    }
+
+    func handle(_ command: HelperCommand) async -> String? {
+        if case .dismissError = command {
+            status.lastError = nil
+            publish()
+            return nil
+        }
+        await beginCommand()
+        defer { endCommand() }
         box.isCancelRequested = false
         refresh()
         defer {
@@ -241,22 +324,23 @@ public actor HelperCore {
         switch command {
         case .createDisk:
             status.lastError = nil
-            return createDisk()
+            return await createDisk()
         case .mountAtLoginIfNeeded:
             // The app sends this at launch. A helper that launchd starts for the CLI or an agent does not mount the disk.
             guard hasConfiguration, status.configuration.mountAtLogin, !status.disk.isMounted, isFirstStartSinceBoot() else {
                 return nil
             }
-            status.lastError = createDisk()
+            status.lastError = await createDisk()
             return nil
         case .eject(let force):
-            return eject(force: force)
+            return await eject(force: force)
         case .setConfiguration(let configuration):
             return setConfiguration(configuration)
         case .rescan:
             scan(isVisible: true)
             return nil
         case .clear(let category):
+            await cancelAndWaitForSnapshot()
             return clear(category)
         case .setAgentConnected(let kind, let connected):
             defer { refreshAgents() }
@@ -272,21 +356,27 @@ public actor HelperCore {
             Shell.run("/usr/bin/open", [path])
             return nil
         case .saveSnapshot:
+            await cancelAndWaitForSnapshot()
             guard let root = status.disk.mountPath else { return DiskError.notMounted.localizedDescription }
-            do { try taskLogs.saveAll(root: root) }
-            catch { return error.localizedDescription }
-            return saveSnapshot()
+            do {
+                let logs = taskLogs
+                try await Self.runBlocking { try logs.saveAll(root: root) }
+            } catch {
+                return error.localizedDescription
+            }
+            return await saveSnapshot()
         case .reclaimMemory:
-            return reclaimMemory()
+            return await reclaimMemory()
         case .dismissError:
             status.lastError = nil
             return nil
         case .quit:
             // launchd starts the new build at the next XPC call. The RAM disk stays mounted,
             // so a job that writes during the copy does not block an update.
-            var failure = drainTaskLogs()
-            if failure == nil, status.configuration.keepContents, status.disk.isMounted, let saveFailure = saveSnapshot(),
-               saveFailure != Snapshot.FilesChanged().localizedDescription {
+            await cancelAndWaitForSnapshot()
+            var failure = await drainTaskLogs()
+            if failure == nil, status.configuration.keepContents, status.disk.isMounted,
+               let saveFailure = await saveSnapshot(ignoreFilesChanged: true, timeout: 15) {
                 failure = saveFailure
             }
             if let failure {
@@ -301,18 +391,36 @@ public actor HelperCore {
         }
     }
 
-    private var snapshot: Snapshot { Snapshot(url: support.appendingPathComponent("Snapshot")) }
-    private var reclaimCopy: Snapshot { Snapshot(url: support.appendingPathComponent("Reclaim")) }
+    private var snapshot: Snapshot {
+        Snapshot(
+            url: support.appendingPathComponent("Snapshot"),
+            rsyncPath: rsyncPath,
+            syncTimeout: snapshotSyncTimeout,
+            verifyTimeout: snapshotVerifyTimeout
+        )
+    }
+
+    private var reclaimCopy: Snapshot {
+        Snapshot(
+            url: support.appendingPathComponent("Reclaim"),
+            rsyncPath: rsyncPath,
+            syncTimeout: snapshotSyncTimeout,
+            verifyTimeout: snapshotVerifyTimeout
+        )
+    }
+
     private var mountedNameURL: URL { support.appendingPathComponent("MountedName") }
 
-    private func createDisk() -> String? {
+    private func createDisk() async -> String? {
         guard !status.disk.isMounted else { return restoreIncomplete ? "The restore is incomplete." : nil }
         let configuration = status.configuration
         status.activity = .creating
         publish()
         do {
             try saveConfiguration(configuration)
-            let disk = try DiskManager.create(name: configuration.volumeName, sizeBytes: configuration.sizeBytes)
+            let disk = try await Self.runBlocking {
+                try DiskManager.create(name: configuration.volumeName, sizeBytes: configuration.sizeBytes)
+            }
             activeName = configuration.volumeName
             let recovery = reclaimCopy.exists ? reclaimCopy : snapshot
             let restore = recovery.exists && (recovery.url == reclaimCopy.url || configuration.keepContents)
@@ -321,14 +429,16 @@ public actor HelperCore {
                 if restore {
                     status.activity = .restoringSnapshot
                     publish()
-                    try recovery.restore(to: disk.path)
-                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: disk.path)
+                    try await Self.runBlocking {
+                        try recovery.restore(to: disk.path)
+                        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: disk.path)
+                    }
                 }
                 // An older backup can predate some of the current agent folders.
                 DiskManager.createFolders(root: disk.path)
                 try FileManager.default.removeItem(atPath: disk.path + "/" + DiskManager.restoringName)
             } catch {
-                try? DiskManager.eject(name: configuration.volumeName, force: false)
+                _ = try? await Self.runBlocking { try DiskManager.eject(name: configuration.volumeName, force: false) }
                 refresh()
                 return error.localizedDescription + (restore ? " The original copy is at \(recovery.url.path)." : "")
             }
@@ -344,62 +454,78 @@ public actor HelperCore {
         }
     }
 
-    private func eject(force: Bool, reclaim: Bool = false) -> String? {
+    private func eject(force: Bool, reclaim: Bool = false) async -> String? {
+        await cancelAndWaitForSnapshot()
         guard let name = activeName else { return DiskError.notMounted.localizedDescription }
         if restoreIncomplete && reclaim { return "Finish restoring the backup before reclaiming memory." }
-        if let failure = drainTaskLogs() { return failure }
+        if let failure = await drainTaskLogs() { return failure }
         let needsCopy = !restoreIncomplete && (status.configuration.keepContents || reclaim)
         let temporaryCopy = reclaim && !status.configuration.keepContents
         if temporaryCopy && reclaimCopy.exists {
             return "A previous recovery copy is at \(reclaimCopy.url.path)."
         }
         let destination = temporaryCopy ? reclaimCopy : snapshot
-        if needsCopy, let failure = saveSnapshot(to: destination) {
+        if needsCopy, let failure = await saveSnapshot(to: destination, ignoreFilesChanged: true) {
             return failure
         }
         status.activity = .ejecting
         publish()
-        var frozen: RAMVolume?
+        let currentDevice = status.disk.device
+        let currentMountPath = status.disk.mountPath
         do {
-            if needsCopy, let root = status.disk.mountPath {
-                guard let volume = try RAMVolume.all(root: root).first(where: { $0.device == status.disk.device }) else {
-                    throw DiskError.notMounted
+            try await Self.runBlocking {
+                var frozen: RAMVolume?
+                do {
+                    if needsCopy, let root = currentMountPath {
+                        guard let volume = try RAMVolume.all(root: root).first(where: { $0.device == currentDevice }) else {
+                            throw DiskError.notMounted
+                        }
+                        try volume.finishSaving(root: root, snapshot: destination)
+                        frozen = volume
+                    }
+                    try DiskManager.eject(name: name, force: force && !needsCopy)
+                } catch {
+                    if let frozen, let root = currentMountPath { try? frozen.makeWritable(root: root) }
+                    throw error
                 }
-                try volume.finishSaving(root: root, snapshot: destination)
-                frozen = volume
             }
-            try DiskManager.eject(name: name, force: force && !needsCopy)
             try? FileManager.default.removeItem(at: mountedNameURL)
             activeName = nil
             backingProcess = nil
             refresh()
             return nil
         } catch {
-            if let frozen, let root = status.disk.mountPath { try? frozen.makeWritable(root: root) }
-            if temporaryCopy, DiskManager.mounted(name: name) != nil {
+            if temporaryCopy, diskLookup(name) != nil {
                 try? FileManager.default.removeItem(at: reclaimCopy.url)
             }
+            refresh()
             return error.localizedDescription
         }
     }
 
-    private func reclaimMemory() -> String? {
-        if let failure = eject(force: false, reclaim: true) { return failure }
-        return createDisk()
+    private func reclaimMemory() async -> String? {
+        if let failure = await eject(force: false, reclaim: true) { return failure }
+        return await createDisk()
     }
 
-    private func drainTaskLogs() -> String? {
+    private func drainTaskLogs() async -> String? {
         guard let root = status.disk.mountPath else { return nil }
-        do {
-            try taskLogs.drain(root: root)
-            let devices = try RAMVolume.mountedDevices(root: root)
-            guard devices.count == 1, devices[root] == status.disk.device else {
-                return "Another volume on the RAM disk is still mounted."
+        let current = taskLogs
+        let (updated, devices, failure) = await Self.runBlockingUnchecked {
+            var copy = current
+            do {
+                try copy.drain(root: root)
+                return (copy, try RAMVolume.mountedDevices(root: root), nil as Error?)
+            } catch {
+                return (copy, [:], error)
             }
-            return nil
-        } catch {
-            return error.localizedDescription
         }
+        taskLogs = updated
+        if let failure { return failure.localizedDescription }
+        guard devices.count == 1, devices[root] == status.disk.device else {
+            return "Another volume on the RAM disk is still mounted."
+        }
+        return nil
     }
 
     private func setConfiguration(_ new: DiskConfiguration) -> String? {
@@ -454,9 +580,9 @@ public actor HelperCore {
         status.memory = MemoryMonitor.read()
         status.hasSnapshot = snapshot.exists
         let name = activeName ?? status.configuration.volumeName
-        let mounted = DiskManager.mounted(name: name)
+        let mounted = diskLookup(name)
         if let mounted, backingProcess == nil || status.disk.device != mounted.device {
-            backingProcess = DiskManager.backingProcess(mountPath: mounted.path)
+            backingProcess = backingProcessLookup(mounted.path)
         }
         guard let disk = mounted, backingProcess != nil else {
             restoreIncomplete = false
@@ -535,23 +661,147 @@ public actor HelperCore {
     // MARK: - Snapshot
 
     @discardableResult
-    private func saveSnapshot(to destination: Snapshot? = nil) -> String? {
+    func startBackgroundSnapshot(now: Date = Date()) -> Bool {
+        guard activeSnapshot == nil,
+              let root = status.disk.mountPath, let name = activeName,
+              diskLookup(name)?.device == status.disk.device,
+              !restoreIncomplete else { return false }
+        lastSnapshot = now
+        let target = snapshot
+        let token = CancellationToken()
+        let id = UUID()
+        snapshotCancel.withLock { $0 = token }
+        let task = Task<SnapshotOutcome, Never> { [weak self] in
+            let outcome = await Self.runSnapshot(target, from: root, cancellation: token)
+            await self?.finishBackgroundSnapshot(id: id, outcome: outcome, token: token)
+            return outcome
+        }
+        activeSnapshot = (id, task)
+        return true
+    }
+
+    private func finishBackgroundSnapshot(id: UUID, outcome: SnapshotOutcome, token: CancellationToken) {
+        snapshotCancel.withLock { current in
+            if current === token { current = nil }
+        }
+        if activeSnapshot?.id == id {
+            activeSnapshot = nil
+        }
+        status.hasSnapshot = snapshot.exists
+        lastSnapshot = Date()
+        switch outcome {
+        case .succeeded, .cancelled, .filesChanged:
+            break
+        case .timedOut(let message):
+            events.record("snapshotTimeout", ["reason": message])
+            status.lastError = message
+        case .failed(let message):
+            events.record("snapshotFailed", ["reason": message])
+            status.lastError = message
+        }
+        publish()
+    }
+
+    func waitForActiveSnapshot() async {
+        while let active = activeSnapshot {
+            _ = await active.task.value
+        }
+    }
+
+    private func cancelAndWaitForSnapshot() async {
+        while let active = activeSnapshot {
+            cancelActiveSnapshot()
+            _ = await active.task.value
+            if activeSnapshot?.id == active.id {
+                activeSnapshot = nil
+            }
+        }
+    }
+
+    @discardableResult
+    private func saveSnapshot(
+        to destination: Snapshot? = nil,
+        ignoreFilesChanged: Bool = false,
+        timeout: TimeInterval? = nil
+    ) async -> String? {
+        await cancelAndWaitForSnapshot()
         guard let root = status.disk.mountPath, let name = activeName,
-              DiskManager.mounted(name: name)?.device == status.disk.device else { return DiskError.notMounted.localizedDescription }
+              diskLookup(name)?.device == status.disk.device else { return DiskError.notMounted.localizedDescription }
         guard !restoreIncomplete else { return "The restore is incomplete. The saved copy is unchanged." }
+        var target = destination ?? snapshot
+        if let timeout {
+            target.syncTimeout = timeout
+            target.verifyTimeout = timeout
+        }
         let previous = status.activity
         status.activity = .savingSnapshot
         publish()
-        defer {
-            status.activity = previous
-            status.hasSnapshot = snapshot.exists
-            lastSnapshot = Date()
+        let token = CancellationToken()
+        let id = UUID()
+        snapshotCancel.withLock { $0 = token }
+        let task = Task<SnapshotOutcome, Never> {
+            await Self.runSnapshot(target, from: root, cancellation: token)
         }
-        do {
-            try (destination ?? snapshot).save(from: root)
+        activeSnapshot = (id, task)
+        let outcome = await task.value
+        snapshotCancel.withLock { current in
+            if current === token { current = nil }
+        }
+        if activeSnapshot?.id == id {
+            activeSnapshot = nil
+        }
+        status.activity = previous
+        status.hasSnapshot = snapshot.exists
+        lastSnapshot = Date()
+        publish()
+        switch outcome {
+        case .succeeded:
             return nil
-        } catch {
-            return error.localizedDescription
+        case .filesChanged:
+            return ignoreFilesChanged ? nil : Snapshot.FilesChanged().localizedDescription
+        case .cancelled:
+            return Snapshot.Cancelled().localizedDescription
+        case .timedOut(let message), .failed(let message):
+            return message
+        }
+    }
+
+    private nonisolated static func runBlocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    continuation.resume(returning: try work())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func runBlockingUnchecked<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+
+    private nonisolated static func runSnapshot(_ snapshot: Snapshot, from root: String, cancellation: CancellationToken) async -> SnapshotOutcome {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    try snapshot.save(from: root, cancellation: cancellation)
+                    continuation.resume(returning: .succeeded)
+                } catch is Snapshot.Cancelled {
+                    continuation.resume(returning: .cancelled)
+                } catch is Snapshot.FilesChanged {
+                    continuation.resume(returning: .filesChanged)
+                } catch let error as Snapshot.TimedOut {
+                    continuation.resume(returning: .timedOut(error.localizedDescription))
+                } catch {
+                    continuation.resume(returning: .failed(error.localizedDescription))
+                }
+            }
         }
     }
 

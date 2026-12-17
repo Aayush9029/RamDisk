@@ -19,7 +19,7 @@ public enum DiskError: LocalizedError, Equatable {
     }
 }
 
-struct MountedDisk: Equatable {
+struct MountedDisk: Equatable, Sendable {
     var path: String
     var device: String
     var capacity: UInt64

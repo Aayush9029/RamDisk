@@ -43,4 +43,4 @@ GitHub Pages serves `docs/` from `main`. Edit `web/`, rebuild, and commit the ge
 - The bar width is `DotBar.defaultColumns` cells of `DotBar.pitch` points. The panel width comes from these two values, so the shader cells stay square.
 - `AgentIntegrations` edits the user's agent configuration files. Test it only with a temporary home folder.
 - Only the user mounts the disk: the app, `ramdisk mount`, or "Mount at Login" when the app launches. The MCP server and `ramdisk workspace` never mount it, so an ejected disk stays ejected.
-- The launch agent has `RunAtLoad` off, and launchd starts the helper on demand. Quit ejects the disk and unregisters the helper. A failed save or busy volume cancels Quit.
+- The launch agent has `RunAtLoad` off, and launchd starts the helper on demand. Quit tries to save and eject the disk within a short timeout, unregisters the helper, and always exits cleanly; a busy volume or unresponsive helper stays mounted instead of force-ejecting or cancelling Quit.

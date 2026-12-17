@@ -11,6 +11,7 @@ enum HelperRegistration: Sendable {
 struct HelperClient: Sendable {
     var status: @Sendable () async throws -> HelperStatus
     var run: @Sendable (HelperCommand) async throws -> Void
+    var runWithTimeout: @Sendable (HelperCommand, TimeInterval) async throws -> Void
     var registration: @Sendable () -> HelperRegistration
     var register: @Sendable () throws -> Void
     var unregister: @Sendable () async -> Void
@@ -30,6 +31,7 @@ extension HelperClient {
         return HelperClient(
             status: { try await connection.status() },
             run: { try await connection.run($0) },
+            runWithTimeout: { try await connection.run($0, timeout: $1) },
             registration: {
                 switch service.status {
                 case .enabled: .enabled

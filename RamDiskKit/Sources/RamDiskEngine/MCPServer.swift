@@ -18,11 +18,15 @@ public enum MountError: LocalizedError {
 }
 
 extension HelperBackend {
-    func route(_ request: WorkspaceRequest) async throws -> String {
+    func route(_ request: WorkspaceRequest, fallbackSupport: URL? = nil) async throws -> String {
         do {
             return try await workspace(request)
-        } catch HelperConnectionError.unreachable {
-            return try WorkspaceAllocator.onDisk(request)
+        } catch let error as HelperConnectionError where error.isUnreachable {
+            do {
+                return try WorkspaceAllocator.onDisk(request, support: fallbackSupport)
+            } catch WorkspaceError.outsideWorkspaces {
+                throw error
+            }
         }
     }
 
@@ -55,6 +59,7 @@ public struct MCPServer: Sendable {
 
     let backend: any HelperBackend
     let environment: [String: String]
+    let fallbackSupport: URL?
     private let owner = OwnerBox()
     private static let appVersion: String = {
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return "development" }
@@ -62,9 +67,14 @@ public struct MCPServer: Sendable {
         return Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
     }()
 
-    public init(backend: any HelperBackend, environment: [String: String] = ProcessInfo.processInfo.environment) {
+    public init(
+        backend: any HelperBackend,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        fallbackSupport: URL? = nil
+    ) {
         self.backend = backend
         self.environment = environment
+        self.fallbackSupport = fallbackSupport
     }
 
     public func run() async {
@@ -170,11 +180,12 @@ public struct MCPServer: Sendable {
                 bytes = size
             }
             return try await backend.route(.create(owner: owner.get(), name: arguments["name"] as? String, expectedBytes: bytes,
-                                                   session: getpid(), thread: environment["T3CODE_THREAD_ID"]))
+                                                   session: getpid(), thread: environment["T3CODE_THREAD_ID"]),
+                                             fallbackSupport: fallbackSupport)
         case "ramdisk_list_workspaces":
-            return try await backend.route(.list)
+            return try await backend.route(.list, fallbackSupport: fallbackSupport)
         case "ramdisk_remove_workspace":
-            return try await backend.route(.remove(path: arguments["path"] as? String ?? ""))
+            return try await backend.route(.remove(path: arguments["path"] as? String ?? ""), fallbackSupport: fallbackSupport)
         default:
             throw UnknownTool(name: name)
         }

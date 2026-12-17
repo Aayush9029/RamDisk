@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var statusItemController: StatusItemController?
     private var settingsWindowController: SettingsWindowController?
+    private var isTerminating = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.makeMainMenu()
@@ -65,10 +66,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isTerminating else { return .terminateLater }
+        isTerminating = true
         Task {
-            let canQuit = await model.shutDown()
-            sender.reply(toApplicationShouldTerminate: canQuit)
-            if !canQuit { statusItemController?.showPanel() }
+            await model.shutDown()
+            sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }

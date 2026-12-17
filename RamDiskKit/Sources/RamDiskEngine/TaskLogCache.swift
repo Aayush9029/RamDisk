@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import RamDiskCore
 
-struct TaskLogCache {
+struct TaskLogCache: Sendable {
     private static let standalone = ["antigravity", "antigravity-cli", "antigravity-ide"]
 
     private struct Session: Hashable {

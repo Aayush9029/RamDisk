@@ -277,10 +277,10 @@ struct WorkspaceAllocator {
         self.support = support
     }
 
-    static func onDisk(_ request: WorkspaceRequest) throws -> String {
+    static func onDisk(_ request: WorkspaceRequest, support: URL? = nil) throws -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let support = home.appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)")
-        var allocator = WorkspaceAllocator(support: support)
+        let resolvedSupport = support ?? home.appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)")
+        var allocator = WorkspaceAllocator(support: resolvedSupport)
         return try allocator.perform(request, disk: DiskState(), memory: MemoryStats())
     }
 

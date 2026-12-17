@@ -54,8 +54,14 @@ public final class HelperListener: NSObject, NSXPCListenerDelegate, HelperXPCPro
             reply("The helper does not know this command. Update RamDisk.")
             return
         }
-        if command != .rescan {
+        if command != .rescan && command != .dismissError {
             core.box.isCancelRequested = true
+        }
+        switch command {
+        case .eject, .quit, .reclaimMemory, .saveSnapshot, .clear:
+            core.cancelActiveSnapshot()
+        default:
+            break
         }
         Task {
             reply(await core.handle(command))

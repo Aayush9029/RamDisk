@@ -280,20 +280,14 @@ final class AppModel {
         NSApp.terminate(nil)
     }
 
-    func shutDown() async -> Bool {
+    func shutDown() async {
         pollTask?.cancel()
-        guard helper.registration() == .enabled || disk.isMounted else { return true }
-        do {
-            if try await helper.status().disk.isMounted {
-                try await helper.run(.eject(force: false))
-            }
-            await helper.unregister()
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            start()
-            return false
+        guard helper.registration() == .enabled || disk.isMounted else { return }
+        if (try? await helper.status())?.disk.isMounted ?? false {
+            // Try a bounded, safe eject (no force eject so open files/data stay intact if busy).
+            try? await helper.runWithTimeout(.eject(force: false), 15)
         }
+        await helper.unregister()
     }
 
     private func run(_ command: HelperCommand) {

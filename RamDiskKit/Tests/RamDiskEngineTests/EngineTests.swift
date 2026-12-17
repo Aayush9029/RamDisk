@@ -630,3 +630,218 @@ private actor FakeBackend: HelperBackend {
         #expect(suggestion.text == "Clearing temporary.")
     }
 }
+
+private final class SilentXPCListener: NSObject, NSXPCListenerDelegate, HelperXPCProtocol, @unchecked Sendable {
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
+        newConnection.exportedInterface = NSXPCInterface(with: HelperXPCProtocol.self)
+        newConnection.exportedObject = self
+        newConnection.resume()
+        return true
+    }
+
+    func status(reply: @escaping @Sendable (Data) -> Void) {}
+    func run(_ command: Data, reply: @escaping @Sendable (String?) -> Void) {}
+    func workspace(_ request: Data, reply: @escaping @Sendable (String?, String?) -> Void) {}
+}
+
+private struct TimeoutXPCBackend: HelperBackend {
+    let connection: HelperConnection
+    let timeout: TimeInterval
+
+    func status() async throws -> HelperStatus {
+        try await connection.status(timeout: timeout)
+    }
+
+    func run(_ command: HelperCommand) async throws {
+        try await connection.run(command, timeout: timeout)
+    }
+
+    func workspace(_ request: WorkspaceRequest) async throws -> String {
+        try await connection.workspace(request, timeout: timeout)
+    }
+}
+
+@Suite struct HangAndTimeoutTests {
+    private static func makeHangingScript(at url: URL, marker: URL) throws {
+        let script = """
+        #!/bin/sh
+        sleep 30 &
+        echo "$$ $!" > "\(marker.path)"
+        wait
+        """
+        try Data(script.utf8).write(to: url)
+        #expect(chmod(url.path, 0o755) == 0)
+    }
+
+    private static func waitForMarker(_ url: URL) async throws -> [pid_t] {
+        for _ in 0..<40 {
+            if let text = try? String(contentsOf: url, encoding: .utf8) {
+                let pids = text.split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
+                if pids.count == 2 { return pids }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("Timed out waiting for hanging script marker at \(url.path)")
+        return []
+    }
+
+    private static func isDead(_ pid: pid_t) async -> Bool {
+        for _ in 0..<40 {
+            if kill(pid, 0) != 0 && errno == ESRCH { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return kill(pid, 0) != 0 && errno == ESRCH
+    }
+
+    @Test func hangingSnapshotDoesNotBlockWorkspaceRequestsAndCancelsCleanly() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("home")
+        let support = root.appendingPathComponent("support")
+        let disk = root.appendingPathComponent("disk")
+        for directory in [home, support, disk] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let marker = root.appendingPathComponent("pids.txt")
+        let hangScript = root.appendingPathComponent("hang-rsync.sh")
+        try Self.makeHangingScript(at: hangScript, marker: marker)
+
+        let diskPath = disk.path
+        let currentPID = getpid()
+        let core = HelperCore(
+            binaryPath: "/usr/bin/true",
+            home: home,
+            support: support,
+            rsyncPath: hangScript.path,
+            snapshotSyncTimeout: 30,
+            snapshotVerifyTimeout: 30,
+            diskLookup: { name in
+                MountedDisk(path: diskPath, device: "/dev/disk99s1", capacity: 1 << 30, used: 0)
+            },
+            backingProcessLookup: { _ in currentPID }
+        )
+        await core.start()
+        let started = await core.startBackgroundSnapshot()
+        #expect(started)
+
+        let pids = try await Self.waitForMarker(marker)
+        #expect(pids.count == 2)
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let created = try await core.workspace(.create(owner: "t3code", name: "live", expectedBytes: 1_000_000))
+        let elapsed = start.duration(to: clock.now)
+        #expect(elapsed < .seconds(2))
+        #expect(created.hasPrefix(diskPath + "/agents/t3code/live-"))
+        #expect(FileManager.default.fileExists(atPath: created))
+        #expect(core.box.read().disk.isMounted)
+
+        _ = try await core.workspace(.remove(path: created))
+        #expect(!FileManager.default.fileExists(atPath: created))
+
+        let cancelStart = clock.now
+        core.cancelActiveSnapshot()
+        await core.waitForActiveSnapshot()
+        #expect(cancelStart.duration(to: clock.now) < .seconds(2))
+        for pid in pids {
+            #expect(await Self.isDead(pid))
+        }
+    }
+
+    @Test func snapshotTimeoutKillsProcessGroupAndShellDrainsConcurrentStreams() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = root.appendingPathComponent("Disk")
+        try write(16, to: disk.appendingPathComponent("agents/t3code/job-123abc/output.log"))
+        let snapshotURL = root.appendingPathComponent("Snapshot")
+        try Snapshot(url: snapshotURL).save(from: disk.path)
+
+        let marker = root.appendingPathComponent("timeout-pids.txt")
+        let hangScript = root.appendingPathComponent("hang-rsync.sh")
+        try Self.makeHangingScript(at: hangScript, marker: marker)
+
+        let timedSnapshot = Snapshot(
+            url: snapshotURL,
+            rsyncPath: hangScript.path,
+            syncTimeout: 0.4,
+            verifyTimeout: 0.4
+        )
+        let clock = ContinuousClock()
+        let start = clock.now
+        #expect(throws: Snapshot.TimedOut.self) {
+            try timedSnapshot.save(from: disk.path)
+        }
+        #expect(start.duration(to: clock.now) < .seconds(3))
+
+        let pids = try await Self.waitForMarker(marker)
+        #expect(pids.count == 2)
+        for pid in pids {
+            #expect(await Self.isDead(pid))
+        }
+
+        let restored = root.appendingPathComponent("Restored")
+        try FileManager.default.createDirectory(at: restored, withIntermediateDirectories: false)
+        try Snapshot(url: snapshotURL).restore(to: restored.path)
+        #expect(try Data(contentsOf: restored.appendingPathComponent("agents/t3code/job-123abc/output.log")).count == 16)
+
+        let streamResult = Shell.run("/usr/bin/perl", ["-e", "print STDOUT 'a' x 300000; print STDERR 'b' x 300000"], timeout: 5)
+        #expect(streamResult.succeeded)
+        #expect(streamResult.output.count == 300_000)
+        #expect(streamResult.error.count == 300_000)
+    }
+
+    @Test func xpcTimeoutFailsFastAndMCPFallsBackToDisk() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let support = root.appendingPathComponent("Support")
+
+        let delegate = SilentXPCListener()
+        let listener = NSXPCListener.anonymous()
+        listener.delegate = delegate
+        listener.resume()
+        defer { listener.invalidate() }
+
+        let connection = HelperConnection(endpoint: listener.endpoint)
+        defer { connection.invalidate() }
+
+        let clock = ContinuousClock()
+        let statusStart = clock.now
+        do {
+            _ = try await connection.status(timeout: 0.3)
+            Issue.record("Expected status(timeout:) to fail against a silent XPC listener")
+        } catch let error as HelperConnectionError {
+            #expect(error.isUnreachable)
+        }
+        #expect(statusStart.duration(to: clock.now) < .seconds(2))
+
+        let server = MCPServer(
+            backend: TimeoutXPCBackend(connection: connection, timeout: 0.3),
+            environment: [:],
+            fallbackSupport: support
+        )
+        let createStart = clock.now
+        let created = await server.handle([
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": ["name": "ramdisk_create_workspace", "arguments": ["name": "smoke"]],
+        ])
+        #expect(createStart.duration(to: clock.now) < .seconds(2))
+        let result = try #require(created?["result"] as? [String: Any])
+        #expect(result["isError"] as? Bool == false)
+        let path = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(path.hasPrefix(support.path + "/Overflow/agents/other/smoke-"))
+        #expect(FileManager.default.fileExists(atPath: path))
+
+        let removeRAM = await server.handle([
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": ["name": "ramdisk_remove_workspace", "arguments": ["path": "/Volumes/RamDisk/agents/t3code/fake-123456"]],
+        ])
+        let removeResult = try #require(removeRAM?["result"] as? [String: Any])
+        #expect(removeResult["isError"] as? Bool == true)
+        let removeMessage = try #require((removeResult["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(removeMessage.contains("does not respond"))
+    }
+}

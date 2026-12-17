@@ -47,6 +47,10 @@ public enum RamDiskCommandLine {
         signal(SIGTERM, SIG_IGN)
         let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         terminate.setEventHandler {
+            core.cancelActiveSnapshot()
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .seconds(15)) {
+                _exit(0)
+            }
             Task {
                 await core.shutdown()
                 exit(0)
