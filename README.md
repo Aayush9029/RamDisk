@@ -25,3 +25,7 @@ RamDisk removes a folder that an agent leaves idle for a day, or for 6 hours aft
 **Keep Contents** saves changes every ten minutes and before a safe eject. A crash can lose recent changes. Keep important files on disk.
 
 Free and open source for Apple silicon Macs running macOS 26 or later.
+
+## Linux (Omarchy)
+
+[`linux/omarchy`](linux/omarchy) is a separate, smaller version for Omarchy. It keeps `/tmp` in RAM with a size cap, shows usage in the bar, and clears the least recently used items when `/tmp` gets full. See its [README](linux/omarchy/README.md).

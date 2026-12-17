@@ -1,0 +1,12 @@
+[Unit]
+Description=RAM disk monitor for /tmp
+Documentation=file://%h/.config/omarchy/plugins/framework.ramdisk/README.md
+
+[Service]
+ExecStart=%h/.local/bin/ramdisk daemon
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=default.target
