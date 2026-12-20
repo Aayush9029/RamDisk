@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "framework.ramdisk",
+  "name": "RAM Disk",
+  "version": "1.0.0",
+  "author": "framework",
+  "description": "Shows how full the RAM-backed /tmp is and clears its oldest items",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "RAM Disk",
+    "description": "Usage of the RAM-backed /tmp, with auto-clear of the oldest items",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

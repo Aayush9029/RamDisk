@@ -1,0 +1,25 @@
+#!/bin/bash
+# Root-side of the RAM disk plugin. Installed root-owned to /usr/local/lib/ramdisk/ and allowed
+# passwordless for the desktop user by /etc/sudoers.d/ramdisk. Accepts exactly:
+#   ramdisk-mount size <GiB>        persist the tmpfs size and resize the live /tmp
+#   ramdisk-mount backing ram|ssd   /tmp in RAM (tmp.mount) or on the root filesystem, from next boot
+set -euo pipefail
+PATH=/usr/bin
+
+dropin=/etc/systemd/system/tmp.mount.d/ramdisk.conf
+
+case "${1:-}:${2:-}" in
+  size:[1-9] | size:[1-5][0-9] | size:6[0-4])
+    size="$2"
+    install -d -m 0755 "${dropin%/*}"
+    printf '[Mount]\n# Managed by the RAM Disk bar plugin (ramdisk set size)\nOptions=mode=1777,strictatime,nosuid,nodev,size=%sG,nr_inodes=4m,x-systemd.graceful-option=usrquota\n' "$size" >"$dropin.new"
+    mv "$dropin.new" "$dropin"
+    systemctl daemon-reload
+    if [[ $(findmnt -no FSTYPE /tmp) == tmpfs ]]; then
+      mount -o "remount,size=${size}G" /tmp || { echo "/tmp holds more than ${size} GB right now; clear it first" >&2; exit 1; }
+    fi
+    ;;
+  backing:ssd) systemctl mask --quiet tmp.mount ;;
+  backing:ram) systemctl unmask --quiet tmp.mount ;;
+  *) echo "usage: ramdisk-mount size <1-64> | backing ram|ssd" >&2; exit 2 ;;
+esac
