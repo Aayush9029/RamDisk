@@ -9,6 +9,7 @@ A macOS menu bar app that creates a RAM disk and lets coding agents work on it. 
 | Build the website and guides | `cd web && bun run build` |
 | Generate the Xcode project | `xcodegen generate` |
 | Package tests | `swift test --package-path RamDiskKit` |
+| Linux CLI tests | `cd linux/omarchy && bun test` |
 | Debug build | `xcodebuild -project RamDisk.xcodeproj -scheme RamDisk -configuration Debug -derivedDataPath .derived build` |
 | Release build | `xcodebuild -project RamDisk.xcodeproj -scheme RamDisk -configuration Release -derivedDataPath /tmp/ramdisk-derived CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application: Optimal Life Technologies, Inc (6Q29HJZ4AG)" OTHER_CODE_SIGN_FLAGS="--timestamp" build` |
 | Distribution build | Add `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` to the Release build. If the helper keeps `get-task-allow`, sign `ramdisk-helper` and then the app again with `--options runtime --timestamp` before notarization. |
@@ -27,6 +28,8 @@ GitHub Pages serves `docs/` from `main`. Edit `web/`, rebuild, and commit the ge
 - The app registers the helper with `SMAppService.agent` and talks to it through the Mach service `com.optimalapps.RamDisk.agent`. No administrator password is necessary, because `hdiutil attach ram://` runs as the user.
 - The helper stores `config.json`, `bin/ramdisk`, `Snapshot/`, `TaskLogs/`, and `Overflow/` in `~/Library/Application Support/RamDisk`. Agent configurations point at the `bin/ramdisk` link.
 - The CLI and MCP server send workspace requests through the helper actor. Workspace estimates survive restarts and snapshots. New requests fall back to private SSD storage when the helper, disk, or memory budget is unavailable. `ramdisk capture` also handles mid-stream overflow.
+- `CommandLine.swift` lists every CLI command in `commands`, which makes the help. `Setting.swift` names and validates the `ramdisk config` keys. The CLI rejects a value that the helper would clamp.
+- `linux/omarchy` is a separate Bun implementation. `src/settings.ts` has its setting rules, and `BarWidget.qml` runs the same CLI and shows its stderr as an error, so print notes on stdout.
 - T3 Code manages its own shared MCP configuration. `AgentIntegrations` reads it. `RAMDISK_T3_TASK_LOGS=1` and `RAMDISK_ANTIGRAVITY_TASK_LOGS=1` on the respective MCP servers enable temporary APFS volumes for new Antigravity task folders independently. Keep existing folders and all durable provider state on disk.
 - Each workspace carries extended attributes: the estimate, the process of the MCP server that made it, and the T3 Code thread. `WorkspacePolicy` removes a workspace after the retention period without changes, after 6 hours when its session ended, and after 10 minutes when T3 Code deleted its thread and root thread. `T3Threads` reads `~/.t3/userdata/statev2.sqlite` read-only; a failed read removes nothing. The rules cover the RAM disk and `Overflow/`.
 - An idle workspace holds only a small part of its estimate (`WorkspaceAllocator.rightSize`), so the budget follows real use.

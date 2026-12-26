@@ -92,3 +92,30 @@ struct Snapshot: Sendable {
         return result.output
     }
 }
+
+/// Clients keep one pathname across mount cycles. Only redirect new opens after
+/// the destination has been verified. Never replace a real file or directory.
+struct TemporaryFolder {
+    let support: URL
+    var link: URL { support.appendingPathComponent("Temporary") }
+
+    func redirect(to root: String?) throws {
+        let manager = FileManager.default
+        let current = try? manager.destinationOfSymbolicLink(atPath: link.path)
+        guard let root else {
+            if current != nil { try manager.removeItem(at: link) }
+            return
+        }
+        let target = root + "/tmp"
+        guard PrivateDirectory.contains(target, under: root) else {
+            throw Snapshot.Failure("Check the temporary folder at \(target).")
+        }
+        if current == target { return }
+        let stage = support.appendingPathComponent(".temporary-\(UUID().uuidString)")
+        try manager.createSymbolicLink(atPath: stage.path, withDestinationPath: target)
+        defer { try? manager.removeItem(at: stage) }
+        guard renamex_np(stage.path, link.path, current == nil ? UInt32(RENAME_EXCL) : 0) == 0 else {
+            throw Snapshot.Failure("Could not switch the temporary folder at \(link.path).")
+        }
+    }
+}

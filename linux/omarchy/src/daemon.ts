@@ -5,13 +5,12 @@
 //  - warns or auto-clears when usage crosses the threshold, re-arming once it drops back,
 //  - publishes everything to $XDG_RUNTIME_DIR/ramdisk/status.json, which the bar widget watches.
 
-import { watch, readFileSync, writeFileSync, mkdirSync } from "node:fs"
-import { dirname, basename, join } from "node:path"
-import { homedir } from "node:os"
+import { watch, writeFileSync, mkdirSync } from "node:fs"
+import { dirname, basename } from "node:path"
 import {
-  ROOT, paths, readConfig, usage, memory, scan, human, notify, clearAndReport,
-  currentBacking, nextBacking, configuredSizeGiB, type Config, type Entry,
+  ROOT, paths, readConfig, usage, scan, human, notify, clearAndReport, currentBacking, type Config, type Entry,
 } from "./core"
+import { buildStatus } from "./status"
 
 const TICK_MS = 2_000
 const SCAN_MIN_INTERVAL_MS = 1_000
@@ -25,16 +24,6 @@ let lastScanUsed = -1
 let entriesDirty = true
 let armed = true
 let published = ""
-
-function palette(): string[] {
-  try {
-    const toml = readFileSync(join(homedir(), ".local/state/omarchy/current/theme/colors.toml"), "utf8")
-    const colors = Object.fromEntries([...toml.matchAll(/^(\w+)\s*=\s*"(#[0-9a-fA-F]{6})"/gm)].map((m) => [m[1], m[2]]))
-    return ["blue", "cyan", "green", "magenta", "orange", "yellow"].map((k) => colors[k]).filter(Boolean)
-  } catch {
-    return []
-  }
-}
 
 function rescanIfStale(used: number, size: number) {
   const now = Date.now()
@@ -64,25 +53,9 @@ function tick() {
   const u = usage()
   rescanIfStale(u.used, u.size)
 
-  const ours = entries.reduce((s, e) => s + e.bytes, 0)
-  const top = entries.filter((e) => e.bytes > 0).slice(0, 5)
-  // On the SSD /tmp shares the root filesystem, so report only what is in /tmp.
-  const disk = backing === "ram" ? u : { size: 0, used: ours, avail: 0, pct: 0 }
-
   if (backing === "ram") checkThreshold(u.pct)
 
-  const status = JSON.stringify({
-    backing,
-    nextBacking: nextBacking(),
-    sizeGiB: configuredSizeGiB(),
-    ...disk,
-    memory: memory(),
-    ...config,
-    entries: top.map(({ name, bytes, evictable }) => ({ name, bytes, evictable })),
-    otherBytes: Math.max(0, disk.used - top.reduce((s, e) => s + e.bytes, 0)),
-    clearable: entries.filter((e) => e.evictable).reduce((s, e) => s + e.bytes, 0),
-    palette: palette(),
-  })
+  const status = JSON.stringify(buildStatus(config, entries, u, backing))
   if (status !== published) {
     // Rewritten in place, not renamed over: the bar watches this inode. One small write, so a
     // reader sees the old or the new document; a torn read just fails to parse and waits for the next.

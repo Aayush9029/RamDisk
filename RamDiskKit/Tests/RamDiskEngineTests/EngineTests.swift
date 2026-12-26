@@ -1,5 +1,6 @@
 import Foundation
 import RamDiskCore
+import Synchronization
 import Testing
 
 @testable import RamDiskEngine
@@ -364,8 +365,11 @@ private actor FakeBackend: HelperBackend {
     let mountRoot: String
     var allocator: WorkspaceAllocator
     var commands: [HelperCommand] = []
+    var configuration = DiskConfiguration(sizeBytes: 1 << 30)
+    let used: UInt64
 
-    init(mountRoot: String, mounted: Bool) {
+    init(mountRoot: String, mounted: Bool, used: UInt64 = 0) {
+        self.used = used
         allocator = WorkspaceAllocator(support: URL(fileURLWithPath: mountRoot).appendingPathComponent("Support"))
         self.mountRoot = mountRoot
         root = mounted ? mountRoot : nil
@@ -373,6 +377,8 @@ private actor FakeBackend: HelperBackend {
 
     func status() -> HelperStatus {
         var status = HelperStatus()
+        status.configuration = configuration
+        status.disk.used = used
         status.disk.isMounted = root != nil
         status.disk.mountPath = root
         status.disk.capacity = 1 << 30
@@ -388,6 +394,7 @@ private actor FakeBackend: HelperBackend {
     func run(_ command: HelperCommand) {
         commands.append(command)
         if command == .createDisk { root = mountRoot }
+        if case .setConfiguration(let new) = command { configuration = new }
     }
 }
 
@@ -843,5 +850,125 @@ private struct TimeoutXPCBackend: HelperBackend {
         #expect(removeResult["isError"] as? Bool == true)
         let removeMessage = try #require((removeResult["content"] as? [[String: Any]])?.first?["text"] as? String)
         #expect(removeMessage.contains("does not respond"))
+    }
+}
+
+@Suite struct TemporaryFolderTests {
+    @Test func editsFollowTheDiskInBothDirections() throws {
+        let support = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let folder = TemporaryFolder(support: support)
+        let snapshot = Snapshot(url: support.appendingPathComponent("Snapshot"))
+        let disk = support.appendingPathComponent("Mounted")
+        try write(42, to: disk.appendingPathComponent("tmp/file"))
+        try folder.redirect(to: disk.path)
+        let file = folder.link.appendingPathComponent("file")
+        #expect(try Data(contentsOf: file).count == 42)
+        try snapshot.save(from: disk.path)
+        try folder.redirect(to: snapshot.url.path)
+        try FileManager.default.removeItem(at: disk)
+        try Data([1, 2, 3]).write(to: file)
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: false)
+        try snapshot.restore(to: disk.path)
+        try folder.redirect(to: disk.path)
+        #expect(try Data(contentsOf: file) == Data([1, 2, 3]))
+        try folder.redirect(to: nil)
+        #expect(FileManager.default.fileExists(atPath: disk.path + "/tmp/file"))
+    }
+
+    @Test func existingDataIsNeverReplacedByALink() throws {
+        let support = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let folder = TemporaryFolder(support: support)
+        try write(12, to: folder.link)
+        try write(1, to: support.appendingPathComponent("tmp/file"))
+        #expect(throws: Snapshot.Failure.self) { try folder.redirect(to: support.path) }
+        #expect(try Data(contentsOf: folder.link).count == 12)
+    }
+}
+
+private final class CapturedOutput: Sendable {
+    private let lines = Mutex<[String]>([])
+    var text: String { lines.withLock { $0.joined(separator: "\n") } }
+    func add(_ line: String) { lines.withLock { $0.append(line) } }
+}
+
+@Suite struct CommandLineTests {
+    private func run(_ arguments: [String], _ backend: any HelperBackend) async -> (code: Int32, output: String, errors: String) {
+        let output = CapturedOutput(), errors = CapturedOutput()
+        let code = await RamDiskCommandLine.run(
+            arguments[0], Array(arguments.dropFirst()), helper: backend,
+            support: FileManager.default.temporaryDirectory.appendingPathComponent("ramdisk-tests-unused"),
+            output: { output.add($0) }, errors: { errors.add($0) }
+        )
+        return (code, output.text, errors.text)
+    }
+
+    @Test func eachPrintedSettingIsAcceptedAsInput() throws {
+        let configuration = DiskConfiguration(volumeName: "Scratch 2", sizeBytes: 1536 << 20, mountAtLogin: false, keepContents: false,
+                                              diskAlertPercent: 0, memoryAlerts: false, workspaceRetentionHours: 168)
+        var copy = DiskConfiguration(sizeBytes: 1 << 30)
+        for setting in Setting.allCases {
+            try setting.apply(setting.text(in: configuration), to: &copy, physicalMemory: 16 << 30)
+        }
+        #expect(copy == configuration)
+    }
+
+    @Test(arguments: [
+        ("size", "8"), ("size", "1MB"), ("size", "64GB"), ("size", "-1GB"), ("name", "../escape"), ("name", ""),
+        ("keep-contents", "maybe"), ("disk-alert", "100"), ("disk-alert", "0%"), ("retention", "0h"), ("retention", "-1"), ("retention", "400d"),
+    ])
+    func invalidValuesAreRejectedAndNotClamped(key: String, value: String) throws {
+        let original = DiskConfiguration(sizeBytes: 1 << 30)
+        var configuration = original
+        let setting = try Setting(argument: key)
+        #expect(throws: UsageError.self) { try setting.apply(value, to: &configuration, physicalMemory: 16 << 30) }
+        #expect(configuration == original)
+    }
+
+    @Test func configSetChangesOneFieldAndNeverRemountsTheDisk() async throws {
+        let backend = FakeBackend(mountRoot: "/Volumes/Fake", mounted: true, used: 600 << 20)
+        var expected = await backend.configuration
+        expected.workspaceRetentionHours = 48
+
+        #expect(await run(["config", "set", "retention", "2d"], backend).output == "retention = 48h")
+        #expect(await backend.commands == [.setConfiguration(expected)])
+
+        let shrink = await run(["config", "set", "size", "512MB"], backend)
+        #expect(shrink.code == 1)
+        #expect(await backend.commands.count == 1)
+
+        let json = await run(["config", "--json"], backend).output
+        #expect(try JSONDecoder().decode(DiskConfiguration.self, from: Data(json.utf8)) == expected)
+    }
+
+    @Test(arguments: [
+        ["eject", "--forec"], ["eject", "--force", "--force"], ["eject", "now"], ["clear"], ["clear", "tmp"], ["clear", "agents", "--yes"],
+        ["config", "set", "size"], ["config", "delete"], ["reclaim", "--dry-run"], ["unknown"],
+    ])
+    func incorrectArgumentsNeverReachTheHelper(arguments: [String]) async {
+        let backend = FakeBackend(mountRoot: "/Volumes/Fake", mounted: true)
+        let result = await run(arguments, backend)
+        #expect(result.code == 64)
+        #expect(result.output.isEmpty && !result.errors.isEmpty)
+        #expect(await backend.commands.isEmpty)
+    }
+
+    @Test func helpForADestructiveCommandDoesNotRunIt() async {
+        let backend = FakeBackend(mountRoot: "/Volumes/Fake", mounted: true)
+        for arguments in [["eject", "--help"], ["help", "eject"], ["reclaim", "-h"]] {
+            let result = await run(arguments, backend)
+            #expect(result.code == 0 && result.output.hasPrefix("usage: ramdisk"))
+        }
+        #expect(await backend.commands.isEmpty)
+    }
+
+    @Test func anUnreachableHelperHasItsOwnExitCode() async {
+        struct Unreachable: HelperBackend {
+            func status() async throws -> HelperStatus { throw HelperConnectionError.unreachable("") }
+            func run(_ command: HelperCommand) async throws { throw HelperConnectionError.unreachable("") }
+            func workspace(_ request: WorkspaceRequest) async throws -> String { throw HelperConnectionError.unreachable("") }
+        }
+        #expect(await run(["status", "--json"], Unreachable()).code == 69)
     }
 }

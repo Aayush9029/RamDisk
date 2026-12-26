@@ -21,6 +21,7 @@ if (uninstall) {
   process.exit(0)
 }
 
+await $`mkdir -p ${home}/.local/bin`
 await $`ln -sfn ${here}/bin/ramdisk.ts ${home}/.local/bin/ramdisk`
 await $`sudo install -D -o root -g root -m 0755 ${here}/system/ramdisk-mount /usr/local/lib/ramdisk/ramdisk-mount`
 

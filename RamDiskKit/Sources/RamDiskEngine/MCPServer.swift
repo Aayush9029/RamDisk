@@ -61,7 +61,7 @@ public struct MCPServer: Sendable {
     let environment: [String: String]
     let fallbackSupport: URL?
     private let owner = OwnerBox()
-    private static let appVersion: String = {
+    static let appVersion: String = {
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return "development" }
         let app = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         return Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"

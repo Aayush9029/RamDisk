@@ -59,6 +59,7 @@ public actor HelperCore {
     private let events: EventLog
     private var lastSnapshot = Date()
     private var restoreIncomplete = false
+    private var temporaryRoot: String?
     private var ticks = 0
     private var hasConfiguration = false
     private let snapshotCancel = Mutex<CancellationToken?>(nil)
@@ -351,6 +352,10 @@ public actor HelperCore {
                 return error.localizedDescription
             }
         case .reveal(let category):
+            if category == .temp, !isTransitioningDisk, !restoreIncomplete, temporaryRoot != nil {
+                Shell.run("/usr/bin/open", [TemporaryFolder(support: support).link.path])
+                return nil
+            }
             guard let root = status.disk.mountPath else { return DiskError.notMounted.localizedDescription }
             let path = category?.relativePath.map { root + "/" + $0 } ?? root
             Shell.run("/usr/bin/open", [path])
@@ -644,6 +649,18 @@ public actor HelperCore {
     }
 
     private func publish() {
+        if !isTransitioningDisk, !restoreIncomplete {
+            let saved = status.configuration.keepContents && status.hasSnapshot ? snapshot.url.path : nil
+            let root = status.disk.mountPath ?? saved
+            if root != temporaryRoot || (root == nil && ticks == 0) {
+                do {
+                    try TemporaryFolder(support: support).redirect(to: root)
+                    temporaryRoot = root
+                } catch {
+                    status.lastError = error.localizedDescription
+                }
+            }
+        }
         var protected = taskLogs.protectedDevices
         if status.activity != .ejecting, status.configuration.keepContents || !protected.isEmpty,
            let device = status.disk.device, let path = status.disk.mountPath {

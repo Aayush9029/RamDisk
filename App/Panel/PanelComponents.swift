@@ -91,6 +91,12 @@ struct PanelMenu: View {
                 dismiss()
                 model.showSettings()
             }
+            if model.disk.isMounted || (model.status.configuration.keepContents && model.status.hasSnapshot) {
+                Button("Open Temporary Folder", systemImage: "folder") {
+                    model.reveal(.temp)
+                    dismiss()
+                }.disabled(model.isBusy)
+            }
             if model.disk.isMounted {
                 Button("Show in Finder", systemImage: "folder") {
                     model.reveal(nil)

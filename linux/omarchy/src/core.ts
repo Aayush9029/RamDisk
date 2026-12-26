@@ -3,6 +3,9 @@
 import { statfsSync, readdirSync, lstatSync, readlinkSync, rmSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { homedir } from "node:os"
+import { parseConfig, type Backing, type Config } from "./settings"
+
+export type { Backing, Config }
 
 export const ROOT = process.env.RAMDISK_ROOT ?? "/tmp"
 const HOME = homedir()
@@ -17,23 +20,10 @@ export const paths = {
 
 // ---- config ---------------------------------------------------------------
 
-export type Backing = "ram" | "ssd"
-
-export type Config = {
-  autoClear: boolean // evict without asking when the threshold is crossed
-  threshold: number // percent full that triggers a warning or auto-clear
-  target: number // percent full that eviction brings usage back down to
-  minAgeMinutes: number // entries touched more recently than this are never evicted
-}
-
-export const DEFAULT_CONFIG: Config = { autoClear: false, threshold: 90, target: 70, minAgeMinutes: 10 }
-
 export function readConfig(): Config {
-  try {
-    return { ...DEFAULT_CONFIG, ...JSON.parse(readFileSync(paths.config, "utf8")) }
-  } catch {
-    return { ...DEFAULT_CONFIG }
-  }
+  let text = ""
+  try { text = readFileSync(paths.config, "utf8") } catch {}
+  return parseConfig(text)
 }
 
 export function writeConfig(patch: Partial<Config>): Config {
@@ -154,22 +144,44 @@ export function scan(config: Config): Entry[] {
   return entries.sort((a, b) => b.bytes - a.bytes)
 }
 
+/** Evictable entries, least recently used first. */
+function candidates(config: Config) {
+  return scan(config).filter((e) => e.evictable).sort((a, b) => a.lastUsed - b.lastUsed)
+}
+
+/** Take entries in order until they cover `excess` bytes. An entry that `take` fails on does not count. */
+export function takeUntil(entries: Entry[], excess: number, take: (e: Entry) => boolean = () => true): Entry[] {
+  const taken: Entry[] = []
+  for (const e of entries) {
+    if (excess <= 0) break
+    if (!take(e)) continue
+    taken.push(e)
+    excess -= e.bytes
+  }
+  return taken
+}
+
+function excessOver(u: Usage, targetPct: number) {
+  return u.used - (u.size * targetPct) / 100
+}
+
+/** What `evict` would remove now. */
+export function preview(config: Config, targetPct: number): Entry[] {
+  const excess = excessOver(usage(), targetPct)
+  return excess > 0 ? takeUntil(candidates(config), excess) : []
+}
+
 /** Remove the least recently used evictable entries until usage is at or below `targetPct`. */
 export function evict(config: Config, targetPct: number) {
-  const before = usage()
-  let excess = before.used - (before.size * targetPct) / 100
-  const removed: Entry[] = []
-  if (excess > 0) {
-    const candidates = scan(config).filter((e) => e.evictable).sort((a, b) => a.lastUsed - b.lastUsed)
-    for (const e of candidates) {
-      if (excess <= 0) break
-      try {
-        rmSync(join(ROOT, e.name), { recursive: true, force: true })
-        removed.push(e)
-        excess -= e.bytes
-      } catch {}
+  const excess = excessOver(usage(), targetPct)
+  const removed = excess <= 0 ? [] : takeUntil(candidates(config), excess, (e) => {
+    try {
+      rmSync(join(ROOT, e.name), { recursive: true, force: true })
+      return true
+    } catch {
+      return false
     }
-  }
+  })
   return { removed, freed: removed.reduce((s, e) => s + e.bytes, 0), after: usage() }
 }
 
@@ -186,7 +198,8 @@ export function human(bytes: number) {
 export function notify(headline: string, body: string, actions: [label: string, argv: string[]][] = []) {
   const argv = ["omarchy-notification-send", "--app-name", "RAM Disk", "-g", "\u{F035B}", headline, body]
   for (const [label, cmd] of actions) argv.push("--action", label, ...cmd)
-  Bun.spawn(argv, { stdout: "ignore", stderr: "ignore" })
+  // Bun throws when the command does not exist, such as in a shell without the Omarchy tools.
+  try { Bun.spawn(argv, { stdout: "ignore", stderr: "ignore" }) } catch {}
 }
 
 /** Run the root-owned mount helper (allowed passwordless by /etc/sudoers.d/ramdisk). */
