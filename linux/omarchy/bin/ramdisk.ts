@@ -11,11 +11,18 @@ import {
 import { runDaemon } from "../src/daemon"
 import { SETTINGS, UsageError, change, checkArgs, setting, type Settings } from "../src/settings"
 import { buildStatus } from "../src/status"
+import { overview, settingsView, watchLive } from "../src/dashboard"
+import { GOOD, Terminal, detect } from "../src/terminal"
 import manifest from "../manifest.json"
+
+const screen = detect()
+const terminal = screen && new Terminal(screen)
 
 const HELP = `ramdisk: control the RAM-backed /tmp.
 
-  ramdisk status [--json|--text]        show the current state, as JSON by default
+  ramdisk                               see the disk in a terminal
+  ramdisk -w                            the live view, with keys to clear and open
+  ramdisk status [--json|--text|-w]     the same screen in a terminal, JSON when piped
   ramdisk config [--json]               show the settings
   ramdisk config get <setting>          print one setting
   ramdisk config set <setting> <value>  change one setting (also: ramdisk set <setting> <value>)
@@ -99,6 +106,7 @@ function config(args: string[]) {
       checkArgs(args, ["--json"])
       const settings = readSettings()
       if (action) console.log(JSON.stringify(settings, null, 2))
+      else if (terminal) console.log(settingsView(terminal, settings).join("\n"))
       else for (const [name, s] of Object.entries(SETTINGS)) console.log(name.padEnd(12) + s.text(settings))
       break
     }
@@ -107,12 +115,34 @@ function config(args: string[]) {
   }
 }
 
+/** The live view between two scans: fresh totals, with the items of the last scan. */
+function live() {
+  if (!terminal) throw new UsageError("the live view needs a terminal")
+  let entries: ReturnType<typeof scan> = []
+  return watchLive((rescan) => {
+    const config = readConfig()
+    if (rescan) entries = scan(config)
+    return buildStatus(config, entries)
+  }, (action) => {
+    if (action === "open") {
+      openTmp()
+      return "Opened /tmp"
+    }
+    const config = readConfig()
+    const { freed } = clearAndReport(config, action === "clear-all" ? 0 : config.target, "manual")
+    refresh()
+    return freed ? `Freed ${human(freed)}` : "Nothing to clear"
+  })
+}
+
 function status(args: string[]) {
-  checkArgs(args, ["--json", "--text"])
-  if (args.length > 1) throw new UsageError("choose --json or --text")
+  checkArgs(args, ["--json", "--text", "-w", "--watch"])
+  if (args.length > 1) throw new UsageError("choose one of --json, --text and -w")
+  if (args[0] === "-w" || args[0] === "--watch") return live()
   // Measured here and not read from the monitor's file, which stays behind when the monitor stops.
   const config = readConfig()
   const s = buildStatus(config, scan(config))
+  if (terminal && !args.length) return console.log(overview(terminal, s).join("\n"))
   if (args[0] !== "--text") {
     console.log(JSON.stringify(s))
     return
@@ -134,11 +164,13 @@ function clear(args: string[]) {
     console.log(`Would free ${human(items.reduce((s, e) => s + e.bytes, 0))}`)
     return
   }
-  console.log(`Freed ${human(clearAndReport(config, target, "manual").freed)}`)
+  console.log(`${terminal ? terminal.paint("✓", GOOD) + " " : ""}Freed ${human(clearAndReport(config, target, "manual").freed)}`)
   refresh()
 }
 
 function main([command, ...args]: string[]) {
+  if (command === undefined && terminal) return status([])
+  if (["-w", "--watch", "--json", "--text"].includes(command)) return status([command, ...args])
   if (command === undefined || ["help", "--help", "-h"].includes(command) || args.some((a) => a === "--help" || a === "-h")) {
     console.log(HELP)
     return
@@ -164,7 +196,7 @@ function main([command, ...args]: string[]) {
 
 // The bar shows stderr as its error text, so an error is one line.
 try {
-  main(process.argv.slice(2))
+  await main(process.argv.slice(2))
 } catch (error) {
   console.error(`ramdisk: ${error instanceof Error ? error.message : error}`)
   process.exit(error instanceof UsageError ? 64 : 1)

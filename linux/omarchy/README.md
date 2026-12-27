@@ -27,7 +27,9 @@ The installer links the command to `~/.local/bin/ramdisk`. `./install.ts --unins
 
 | Command | Result |
 |---------|--------|
-| `ramdisk status [--json\|--text]` | Show the current state. JSON is the default. Also works when the monitor is stopped. |
+| `ramdisk` | Show the disk, its largest items and the memory use |
+| `ramdisk -w` | The same screen, live, with a usage graph and keys to clear (`c`), open (`o`) and quit (`q`) |
+| `ramdisk status [--json\|--text\|-w]` | The same screen in a terminal and JSON when piped. Also works when the monitor is stopped. |
 | `ramdisk config [--json]` | Show the settings |
 | `ramdisk config get <setting>` | Print one setting |
 | `ramdisk config set <setting> <value>` | Change one setting. `ramdisk set` does the same. |
