@@ -24,11 +24,11 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(SettingsLayout.sidebarWidth)
             .toolbar(removing: .sidebarToggle)
         } detail: {
+            // Two fixed columns in a fixed window can put AppKit in a layout loop that widens the window until it aborts.
             pane
                 .id(selectedTab)
                 .transition(.opacity)
                 .navigationTitle(selectedTab.title)
-                .navigationSplitViewColumnWidth(SettingsLayout.detailWidth)
         }
         .navigationSplitViewStyle(.balanced)
         .animation(.easeOut(duration: 0.16), value: selectedTab)
