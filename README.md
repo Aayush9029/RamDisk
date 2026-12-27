@@ -7,7 +7,6 @@ RamDisk gives coding agents a place in memory for temporary files and command lo
 
 <p>
   <img src="assets/readme/panel.jpg" alt="RamDisk showing example storage use for five coding agents" width="48%">
-  <img src="assets/readme/agents.jpg" alt="Agent connections and the Copy Prompt button in Settings" width="48%">
 </p>
 
 ## Why I made it
@@ -17,8 +16,8 @@ My Mac averaged **557 GB of SSD writes a day** over 12 days. That included every
 ## Get started
 
 1. Drag RamDisk to Applications and open it. Choose **Create Disk** to use the suggested size.
-2. In **Settings → Agents**, connect Codex, Claude Code, Antigravity or OpenCode. For T3 Code, click **Copy Setup** and paste the request into a local thread.
-3. Use **Copy Prompt** in a new session. The agent can now ask for a temporary folder.
+2. Add the [command line tool](#command-line) to your path.
+3. Run `ramdisk workspace example --bytes 104857600` for a temporary folder with an estimated peak size of 100 MiB. Use the returned path for scratch files. Adjust idle cleanup in **Settings → General**.
 
 RamDisk removes a folder that an agent leaves idle for a day, or for 6 hours after its session ends. When you delete a T3 Code thread, its folders go too. New folders use the SSD when RAM is low. Growing logs can switch to the SSD with [`ramdisk capture`](https://aayush9029.github.io/RamDisk/blog/capture-logs/). Ordinary open files stay where they started.
 

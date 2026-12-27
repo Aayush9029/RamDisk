@@ -247,10 +247,6 @@ final class AppModel {
         }
     }
 
-    func setAgent(_ kind: AgentKind, connected: Bool) {
-        run(.setAgentConnected(kind, connected))
-    }
-
     func update(_ change: (inout DiskConfiguration) -> Void) {
         var configuration = status.configuration
         change(&configuration)

@@ -33,7 +33,6 @@
 		C89E552C2E3EAFD53B5E133D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0218B185DF94D7E7B10020D8 /* Assets.xcassets */; };
 		CC1B8D792D73496D0CE00473 /* SettingsIconTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = B53F7309627D9408B4864FE5 /* SettingsIconTile.swift */; };
 		CF9F5D72E76478231B32A5DA /* SettingsDetailBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43251B49163C1580DE05D585 /* SettingsDetailBackground.swift */; };
-		D2EE3FD43008D6FBD4364615 /* AgentsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5703E9938C63AD274E4793D /* AgentsPane.swift */; };
 		D4F0855B0A930625BB16462E /* SettingsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E561D229D127C289155D376F /* SettingsPanel.swift */; };
 		DF9F5E615870065FE1F66168 /* SettingsLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7119852D6CD4ACACBCEAB3 /* SettingsLayout.swift */; };
 		EC6F89BC8C39EE47E1500F7B /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84B2F97AD53286FA9D80E1F /* Notifier.swift */; };
@@ -91,7 +90,6 @@
 		ACB93C1A0E1B2567CCC807B8 /* RamDiskApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RamDiskApp.swift; sourceTree = "<group>"; };
 		AEBD474976213F427708737D /* RamDisk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RamDisk.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B53F7309627D9408B4864FE5 /* SettingsIconTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsIconTile.swift; sourceTree = "<group>"; };
-		B5703E9938C63AD274E4793D /* AgentsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsPane.swift; sourceTree = "<group>"; };
 		BE7119852D6CD4ACACBCEAB3 /* SettingsLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLayout.swift; sourceTree = "<group>"; };
 		BF15D6992248DA25F5744F55 /* CategoryStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryStyle.swift; sourceTree = "<group>"; };
 		C0B2596A84647204B95DEC2A /* PanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelView.swift; sourceTree = "<group>"; };
@@ -209,7 +207,6 @@
 		E7E9D4C415160635574A8983 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
-				B5703E9938C63AD274E4793D /* AgentsPane.swift */,
 				6787169D1861A8EC7E55C1A1 /* CopyButton.swift */,
 				27F240C61E4D601192DF9FA0 /* SettingsBackdrop.swift */,
 				12EEF2C614866D100025703D /* SettingsComponents.swift */,
@@ -352,7 +349,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D2EE3FD43008D6FBD4364615 /* AgentsPane.swift in Sources */,
 				26C6D3F22238CDB797F062C3 /* AppModel.swift in Sources */,
 				F9B0444F1FFC350267E3BF37 /* CategoryStyle.swift in Sources */,
 				13257A337D00E135BC551AD2 /* CopyButton.swift in Sources */,

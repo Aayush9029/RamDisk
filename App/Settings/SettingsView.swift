@@ -11,14 +11,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             List(selection: sidebarSelection) {
-                Section("RamDisk") {
-                    sidebarRow(.disk)
-                    sidebarRow(.agents)
-                }
-
-                Section("App") {
-                    sidebarRow(.general)
-                }
+                sidebarRow(.disk)
+                sidebarRow(.general)
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(SettingsLayout.sidebarWidth)
@@ -60,7 +54,6 @@ struct SettingsView: View {
     private var pane: some View {
         switch selectedTab {
         case .disk: DiskPane(model: model)
-        case .agents: AgentsPane(model: model)
         case .general: GeneralPane(model: model)
         }
     }
@@ -227,6 +220,7 @@ private struct DiskPane: View {
 private struct GeneralPane: View {
     let model: AppModel
 
+    private static let retentionChoices = [0: "Never", 1: "After 1 hour", 6: "After 6 hours", 24: "After 1 day", 168: "After 1 week"]
     private static let alertChoices = [0: "Off", 75: "At 75%", 90: "At 90%", 95: "At 95%"]
 
     @State private var launchesAtLogin = SMAppService.mainApp.status == .enabled
@@ -272,6 +266,23 @@ private struct GeneralPane: View {
                 ) {
                     SettingsSwitch(isOn: model.status.configuration.memoryAlerts) { value in
                         model.update { $0.memoryAlerts = value }
+                    }
+                }
+            }
+
+            SettingsPanel {
+                SettingsControlRow(
+                    title: "Remove Idle Workspaces",
+                    description: "Remove temporary workspaces after this long without changes.",
+                    symbol: "trash",
+                    tint: .red
+                ) {
+                    SettingsMenuPicker(
+                        values: Self.retentionChoices.keys.sorted(),
+                        selection: model.status.configuration.workspaceRetentionHours,
+                        title: { Self.retentionChoices[$0] ?? "\($0) hours" }
+                    ) { hours in
+                        model.update { $0.workspaceRetentionHours = hours }
                     }
                 }
             }
