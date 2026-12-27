@@ -30,6 +30,17 @@ public struct Suggestion: Equatable, Sendable {
     public static let reclaimThreshold: UInt64 = 1 << 30
 
     public static func make(status: HelperStatus, clearing: UsageCategory?, now: Date = Date()) -> Suggestion {
+        make(status: status, clearing: clearing, now: now, minimumClearSize: clearThreshold)
+    }
+
+    public static func forPanel(status: HelperStatus, clearing: UsageCategory?) -> Suggestion {
+        let disk = status.disk
+        let needsSpace = status.memory.pressure != .normal || disk.free <= disk.capacity / 5
+        let minimum = needsSpace ? clearThreshold : max(clearThreshold, disk.capacity / 20)
+        return make(status: status, clearing: clearing, now: Date(), minimumClearSize: minimum)
+    }
+
+    private static func make(status: HelperStatus, clearing: UsageCategory?, now: Date, minimumClearSize: UInt64) -> Suggestion {
         let disk = status.disk
         if let clearing {
             return Suggestion(
@@ -48,7 +59,7 @@ public struct Suggestion: Equatable, Sendable {
             )
         }
         let rebuildable: [UsageCategory] = [.temp, .caches, .builds]
-        if let best = rebuildable.map({ disk[$0] }).filter({ $0.bytes >= clearThreshold }).max(by: { $0.bytes < $1.bytes }) {
+        if let best = rebuildable.map({ disk[$0] }).filter({ $0.bytes >= minimumClearSize }).max(by: { $0.bytes < $1.bytes }) {
             let size = ByteFormat.string(best.bytes)
             let text = switch best.category {
             case .temp: "Temporary files use \(size)."

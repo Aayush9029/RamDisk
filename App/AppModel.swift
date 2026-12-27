@@ -216,11 +216,6 @@ final class AppModel {
         offersForceEject = false
     }
 
-    func rescan() {
-        introToken += 1
-        run(.rescan)
-    }
-
     func saveSnapshot() {
         run(.saveSnapshot)
     }

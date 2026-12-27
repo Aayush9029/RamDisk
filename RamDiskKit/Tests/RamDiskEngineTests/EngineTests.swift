@@ -594,6 +594,25 @@ private actor FakeBackend: HelperBackend {
         return status
     }
 
+    @Test func smallCleanupStaysOutOfThePanelUntilSpaceIsTight() {
+        var sample = status {
+            $0.disk[.temp].bytes = 50 << 20
+            $0.disk.used = 1 << 30
+        }
+        #expect(Suggestion.forPanel(status: sample, clearing: nil).action == nil)
+        sample.disk.used = 11 << 30
+        #expect(Suggestion.forPanel(status: sample, clearing: nil).action == .clear(.temp))
+    }
+
+    @Test func smallCleanupDoesNotHideReclaimableMemory() {
+        let sample = status {
+            $0.disk[.temp].bytes = 50 << 20
+            $0.disk.used = 1 << 30
+            $0.disk.memoryHeld = 3 << 30
+        }
+        #expect(Suggestion.forPanel(status: sample, clearing: nil).action == .reclaim)
+    }
+
     @Test func theLargestRebuildableCategoryWins() {
         let suggestion = Suggestion.make(status: status {
             $0.disk[.temp].bytes = 200 << 20

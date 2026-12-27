@@ -1,3 +1,4 @@
+import RamDiskCore
 import SwiftUI
 
 struct PanelButtonStyle: ButtonStyle {
@@ -85,32 +86,36 @@ struct PanelMenu: View {
     let model: AppModel
     var dismiss: () -> Void
 
+    private var keepsContents: Bool { model.status.configuration.keepContents }
+
     var body: some View {
         Menu {
+            if model.disk.isMounted {
+                Button("Show in Finder", systemImage: "folder") { reveal(nil) }
+                    .modifierKeyAlternate(.option) {
+                        Button("Open Temporary Folder", systemImage: "folder") { reveal(.temp) }
+                            .disabled(model.isBusy)
+                    }
+                if keepsContents {
+                    Button("Save Now", systemImage: "externaldrive.badge.checkmark") { model.saveSnapshot() }
+                        .disabled(model.isBusy)
+                }
+                Button(
+                    keepsContents ? "Eject" : "Eject and Delete Files",
+                    systemImage: "eject",
+                    role: keepsContents ? nil : .destructive
+                ) { model.eject() }
+                    .disabled(model.isBusy)
+                Divider()
+            } else if keepsContents && model.status.hasSnapshot {
+                Button("Open Temporary Folder", systemImage: "folder") { reveal(.temp) }
+                    .disabled(model.isBusy)
+                Divider()
+            }
             Button("Settings…", systemImage: "gearshape") {
                 dismiss()
                 model.showSettings()
             }
-            if model.disk.isMounted || (model.status.configuration.keepContents && model.status.hasSnapshot) {
-                Button("Open Temporary Folder", systemImage: "folder") {
-                    model.reveal(.temp)
-                    dismiss()
-                }.disabled(model.isBusy)
-            }
-            if model.disk.isMounted {
-                Button("Show in Finder", systemImage: "folder") {
-                    model.reveal(nil)
-                    dismiss()
-                }
-                Button("Rescan", systemImage: "arrow.clockwise") { model.rescan() }
-                if model.status.configuration.keepContents {
-                    Button("Save Now", systemImage: "externaldrive.badge.checkmark") { model.saveSnapshot() }
-                        .disabled(model.isBusy)
-                }
-                Button("Eject", systemImage: "eject") { model.eject() }
-                    .disabled(model.isBusy)
-            }
-            Divider()
             Button("Quit RamDisk", systemImage: "power") { model.quit() }
         } label: {
             Image(systemName: "ellipsis")
@@ -123,6 +128,11 @@ struct PanelMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("More")
+    }
+
+    private func reveal(_ category: UsageCategory?) {
+        model.reveal(category)
+        dismiss()
     }
 }
 

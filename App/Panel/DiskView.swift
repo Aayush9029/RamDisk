@@ -7,102 +7,236 @@ struct DiskView: View {
     var dismiss: () -> Void
 
     @State private var isRevealed = false
-    @State private var isIntroGlowing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var disk: DiskState { model.disk }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PanelHeader(value: ByteFormat.string(disk.used), caption: "of \(ByteFormat.string(disk.capacity)) used") {
+            PanelHeader(value: ByteFormat.string(disk.used), caption: "of \(ByteFormat.whole(disk.capacity)) · \(PercentFormat.string(disk.usedFraction)) used") {
                 PanelMenu(model: model, dismiss: dismiss)
             }
             .animation(.snappy(duration: 0.3), value: disk.used)
 
-            StatusLine(model: model)
-                .padding(.top, 5)
+            .help(workspaceSummary)
 
-            bar
+            if showsStatus {
+                StatusLine(model: model)
+                    .padding(.top, 5)
+            }
+
+            chart
                 .padding(.top, 14)
 
             LegendGrid(model: model)
+                .padding(.top, 10)
+
+            Divider()
                 .padding(.top, 14)
 
-            MemoryRow(memory: model.status.memory, diskHeld: disk.memoryHeld, isAnimating: model.isPanelVisible)
-                .padding(.top, 16)
-
-            if Suggestion.make(status: model.status, clearing: model.clearing).action != nil {
-                Divider()
-                    .padding(.horizontal, -20)
-                    .padding(.top, 16)
-
-                SuggestionRow(model: model)
-                    .padding(.top, 14)
+            HStack(spacing: 10) {
+                MemoryRow(memory: model.status.memory, diskHeld: disk.memoryHeld)
+                let suggestion = Suggestion.forPanel(status: model.status, clearing: model.clearing)
+                if let action = suggestion.action {
+                    Button(actionTitle(action)) {
+                        switch action {
+                        case .clear(let category): model.clear(category)
+                        case .reclaim: model.reclaimMemory()
+                        }
+                    }
+                    .buttonStyle(PanelButtonStyle())
+                    .disabled(model.clearing != nil || model.isBusy)
+                    .help(suggestion.text)
+                }
             }
+            .frame(minHeight: 24)
+            .padding(.top, 10)
         }
         .task(id: model.introToken) {
             await playIntro()
         }
     }
 
-    private var bar: some View {
-        DotBar(
-            widths: AnimatableVector(values: isRevealed ? Self.widths(disk) : []),
-            scan: isScanning ? 1 : 0,
-            colors: UsageCategory.displayOrder.map(\.barColor),
-            hovered: model.hovered.flatMap(UsageCategory.displayOrder.firstIndex),
-            emberSource: model.clearing.flatMap(UsageCategory.displayOrder.firstIndex),
-            isAnimating: model.isPanelVisible
+    private func actionTitle(_ action: Suggestion.Action) -> String {
+        switch action {
+        case .clear(let category): "Clear \(category.displayName)"
+        case .reclaim: "Reclaim \(ByteFormat.string(disk.reclaimable))"
+        }
+    }
+
+    private var workspaceSummary: String {
+        guard let budget = model.status.workspaceBudget else { return "Disk usage" }
+        return StatusLine.availability(budget: budget, workspaces: model.status.workspaces)
+    }
+
+    private var showsStatus: Bool {
+        switch model.status.activity {
+        case .scanning: return false
+        case .idle:
+            if let freed = model.status.lastFreed, freed.bytes > 0, Date().timeIntervalSince(freed.date) < 8 { return true }
+            return model.status.workspaceBudget == 0
+        default: return true
+        }
+    }
+
+    private var chart: some View {
+        UsageChart(
+            disk: disk,
+            isRevealed: isRevealed,
+            hovered: model.hovered,
+            clearing: model.clearing,
+            hover: { model.hovered = $0 }
         )
-        .animation(.spring(duration: 0.85, bounce: 0.12), value: isRevealed)
-        .animation(.spring(duration: 0.7, bounce: 0.05), value: disk.categories)
-        .animation(.easeOut(duration: 0.45), value: isScanning)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.7), value: isRevealed)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: disk)
+    }
+
+    private func playIntro() async {
+        if !reduceMotion {
+            isRevealed = false
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+        }
+        isRevealed = true
+    }
+}
+
+private struct UsageChart: View {
+    static let width = CGFloat(DotBar.defaultColumns) * DotBar.pitch
+
+    let disk: DiskState
+    let isRevealed: Bool
+    let hovered: UsageCategory?
+    let clearing: UsageCategory?
+    var hover: (UsageCategory?) -> Void
+
+    private var revealedFraction: Double { isRevealed ? disk.usedFraction : 0 }
+
+    /// A category can be too narrow to see. The other categories stay bright then, and the legend shows the selection.
+    private var focused: UsageCategory? {
+        hovered.flatMap { disk.share(of: $0) * Self.width >= 1 ? $0 : nil }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            rail
+            if disk.categories.contains(where: { $0.bytes > 0 }) {
+                breakdown
+                    .padding(.top, 12)
+                    .help("Share of used space by category")
+            }
+        }
+        .frame(width: Self.width)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Disk use")
+        .accessibilityValue("\(PercentFormat.string(disk.usedFraction)) of \(ByteFormat.string(disk.capacity))")
+    }
+
+    private var rail: some View {
+        Rectangle()
+            .fill(.primary.opacity(0.1))
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(.primary.opacity(0.8))
+                    .frame(width: Self.width * revealedFraction)
+            }
+            .frame(height: 6)
+            .clipShape(.rect(cornerRadius: 2, style: .continuous))
+    }
+
+    private var breakdown: some View {
+        HStack(spacing: 0) {
+            ForEach(UsageCategory.displayOrder) { category in
+                segment(category)
+            }
+        }
+        .frame(width: Self.width, height: 18, alignment: .leading)
+        .background(.primary.opacity(0.08))
+        .clipShape(.rect(cornerRadius: 6, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
+        }
+        .contentShape(.rect)
         .onContinuousHover { phase in
             switch phase {
-            case .active(let point): model.hovered = category(at: point.x)
-            case .ended: model.hovered = nil
+            case .active(let point): hover(category(at: point.x))
+            case .ended: hover(nil)
             }
         }
     }
 
-    private var isScanning: Bool {
-        if isIntroGlowing { return true }
-        switch model.status.activity {
-        case .scanning, .creating, .restoringSnapshot: return true
-        default: return false
-        }
-    }
-
-    private func playIntro() async {
-        isRevealed = false
-        isIntroGlowing = true
-        try? await Task.sleep(for: .milliseconds(60))
-        isRevealed = true
-        try? await Task.sleep(for: .milliseconds(900))
-        isIntroGlowing = false
+    private func segment(_ category: UsageCategory) -> some View {
+        let width = Self.width * disk.share(of: category)
+        return Rectangle()
+            .fill(category.chartColor)
+            .overlay {
+                if clearing == category {
+                    ClearingPulse()
+                }
+            }
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(.black.opacity(0.35))
+                    .frame(width: width > 4 && width < Self.width - 1 ? 1 : 0)
+            }
+            .frame(width: isRevealed ? width : 0)
+            .opacity(focused == nil || focused == category ? 1 : 0.28)
+            .animation(.easeOut(duration: 0.15), value: focused)
     }
 
     private func category(at x: CGFloat) -> UsageCategory? {
-        let fraction = x / (CGFloat(DotBar.defaultColumns) * DotBar.pitch)
-        var cursor = 0.0
-        for (category, width) in zip(UsageCategory.displayOrder, Self.widths(disk)) where width > 0 {
-            cursor += width
-            if fraction < cursor { return category }
+        var end: CGFloat = 0
+        for category in UsageCategory.displayOrder {
+            end += Self.width * disk.share(of: category)
+            if x < end { return category }
         }
         return nil
     }
+}
 
-    /// A category that holds data gets two columns or more, so a small category stays visible.
-    static func widths(_ disk: DiskState, columns: Double = Double(DotBar.defaultColumns)) -> [Double] {
-        guard disk.capacity > 0 else { return [] }
-        var widths = UsageCategory.displayOrder.map { category -> Double in
-            let bytes = disk[category].bytes
-            return bytes == 0 ? 0 : max(Double(bytes) / Double(disk.capacity), 2 / columns)
+private struct ClearingPulse: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            Color.white.opacity(0.3)
+        } else {
+            Color.white.phaseAnimator([0.0, 0.45]) { content, opacity in
+                content.opacity(opacity)
+            } animation: { _ in
+                .easeInOut(duration: 0.6)
+            }
         }
-        let total = widths.reduce(0, +)
-        if total > 1 {
-            widths = widths.map { $0 / total }
-        }
-        return widths
+    }
+}
+
+private enum PercentFormat {
+    static func string(_ fraction: Double) -> String {
+        if fraction <= 0 { return "0%" }
+        if fraction < 0.01 { return "<1%" }
+        if fraction > 0.99, fraction < 1 { return ">99%" }
+        return "\(Int((fraction * 100).rounded()))%"
+    }
+}
+
+private extension DiskState {
+    var usedFraction: Double {
+        guard capacity > 0 else { return 0 }
+        return min(1, Double(used) / Double(capacity))
+    }
+
+    /// The part of the used space that the category holds, from 0 to 1.
+    func share(of category: UsageCategory) -> Double {
+        let total = categories.reduce(0.0) { $0 + Double($1.bytes) }
+        return total > 0 ? Double(self[category].bytes) / total : 0
+    }
+}
+
+private extension UsageCategory {
+    /// The file system cost is neutral, because its red reads as a warning next to the T3 Code pink.
+    var chartColor: Color {
+        self == .system ? BarColor(0x677084).color : barColor.color
     }
 }
 
@@ -130,9 +264,7 @@ private struct StatusLine: View {
             label("Saving a copy to the SSD")
         case .restoringSnapshot:
             label("Restoring the saved copy")
-        case .scanning(let path):
-            label("Calculating")
-            pathText(path)
+        case .scanning: EmptyView()
         case .clearing(let category, let path):
             label("Clearing \(category.displayName.lowercased())")
             pathText(path)
@@ -143,41 +275,18 @@ private struct StatusLine: View {
 
     @ViewBuilder
     private var idle: some View {
-        if let hovered = model.hovered {
-            let usage = model.disk[hovered]
-            HStack(spacing: 5) {
-                CategoryIcon(category: hovered)
-                label(hovered.displayName)
-            }
-            Text(ByteFormat.string(usage.bytes))
-                .foregroundStyle(.primary.opacity(0.6))
-                .monospacedDigit()
-            Text(hovered.detail(for: usage))
-                .foregroundStyle(.primary.opacity(0.4))
-                .truncationMode(.middle)
-        } else if let freed = model.status.lastFreed, Date().timeIntervalSince(freed.date) < 8, freed.bytes > 0 {
+        if let freed = model.status.lastFreed, Date().timeIntervalSince(freed.date) < 8, freed.bytes > 0 {
             Image(systemName: "checkmark")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.green)
             label("Freed \(ByteFormat.string(freed.bytes)).")
-        } else if let budget = model.status.workspaceBudget {
-            if budget == 0 {
-                Image(systemName: "externaldrive.fill")
-                    .foregroundStyle(.orange)
-                label(model.status.memory.pressure == .normal
-                      ? "New workspaces use the SSD until space is available."
-                      : "Memory pressure is high. New workspaces use the SSD.")
-            } else {
-                Image(systemName: "memorychip")
-                    .foregroundStyle(.secondary)
-                Text(Self.availability(budget: budget, workspaces: model.status.workspaces))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
+        } else if model.status.workspaceBudget == 0 {
+            Image(systemName: "externaldrive.fill").foregroundStyle(.orange)
+            label("New workspaces use the SSD.")
         }
     }
 
-    private static func availability(budget: UInt64, workspaces: WorkspaceSummary?) -> String {
+    static func availability(budget: UInt64, workspaces: WorkspaceSummary?) -> String {
         guard let workspaces, workspaces.onDisk > 0 else { return "\(ByteFormat.string(budget)) available for new workspaces" }
         return "\(ByteFormat.string(budget)) available · \(ByteFormat.string(workspaces.diskBytes)) of workspaces on the SSD"
     }
@@ -199,7 +308,7 @@ private struct StatusLine: View {
 private struct LegendGrid: View {
     let model: AppModel
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 2) {
@@ -207,6 +316,7 @@ private struct LegendGrid: View {
                 LegendRow(
                     category: category,
                     usage: model.disk[category],
+                    share: model.disk.share(of: category),
                     isDimmed: model.hovered != nil && model.hovered != category,
                     isHighlighted: model.hovered == category,
                     hover: { model.hovered = $0 ? category : (model.hovered == category ? nil : model.hovered) },
@@ -215,13 +325,14 @@ private struct LegendGrid: View {
                 )
             }
         }
-        .padding(.horizontal, -5)
+        .padding(.horizontal, -6)
     }
 }
 
 private struct LegendRow: View {
     let category: UsageCategory
     let usage: CategoryUsage
+    let share: Double
     let isDimmed: Bool
     let isHighlighted: Bool
     var hover: (Bool) -> Void
@@ -231,26 +342,35 @@ private struct LegendRow: View {
     var body: some View {
         Button(action: reveal) {
             HStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(category.chartColor)
+                    .frame(width: 3, height: 14)
+                    .padding(.trailing, 7)
                 CategoryIcon(category: category)
-                    .padding(.trailing, 5)
+                    .padding(.trailing, 6)
                 Text(category.displayName)
-                    .foregroundStyle(.primary.opacity(0.9))
-                Spacer(minLength: 4)
-                Text(usage.bytes == 0 ? "–" : ByteFormat.string(usage.bytes))
-                    .foregroundStyle(.primary.opacity(0.42))
-                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 6)
+                Text(ByteFormat.string(usage.bytes))
+                    .foregroundStyle(.primary.opacity(0.8))
                     .contentTransition(.numericText())
                     .fixedSize()
+                if isHighlighted {
+                    Text(PercentFormat.string(share))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 6)
+                }
             }
+            .monospacedDigit()
             .font(.system(size: 12))
             .lineLimit(1)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .frame(height: 24)
             .background(.primary.opacity(isHighlighted ? 0.07 : 0), in: .rect(cornerRadius: 6, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .opacity(isDimmed ? 0.32 : 1)
+        .opacity(isDimmed ? 0.5 : 1)
         .animation(.easeOut(duration: 0.15), value: isDimmed)
         .animation(.easeOut(duration: 0.15), value: isHighlighted)
         .onHover(perform: hover)
@@ -263,62 +383,33 @@ private struct LegendRow: View {
                     .disabled(usage.bytes == 0)
             }
         }
-        .accessibilityLabel("\(category.displayName), \(ByteFormat.string(usage.bytes))")
-        .help(category.relativePath == nil ? category.detail(for: usage) : "Show \(category.displayName) in Finder")
+        .accessibilityLabel("\(category.displayName), \(ByteFormat.string(usage.bytes)), \(PercentFormat.string(share)) of used space")
+        .accessibilityHint(category.detail(for: usage))
+        .help(category.detail(for: usage))
     }
 }
 
 private struct MemoryRow: View {
     let memory: MemoryStats
     let diskHeld: UInt64
-    let isAnimating: Bool
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var colors: [BarColor] {
-        [BarColor(colorScheme == .dark ? 0xF2EDE4 : 0x2E3138), BarColor(0x8F9BB0), BarColor(0x5E6B82), BarColor(0x7C6BD6)]
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Memory")
-                    .fontWeight(.medium)
-                    .foregroundStyle(.primary.opacity(0.88))
-                Text("\(ByteFormat.string(memory.used)) of \(ByteFormat.whole(memory.total))")
-                    .foregroundStyle(.primary.opacity(0.42))
-                    .monospacedDigit()
-                Spacer()
-                if memory.pressure != .normal {
-                    Text(pressureText)
-                        .foregroundStyle(.primary.opacity(0.7))
-                }
-                Circle()
-                    .fill(pressureColor)
-                    .frame(width: 6, height: 6)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
+        HStack(spacing: 8) {
+            Circle().fill(pressureColor).frame(width: 7, height: 7)
+                .accessibilityLabel(pressureText)
+            Text("Memory").fontWeight(.medium)
+            Text("\(ByteFormat.string(memory.used)) of \(ByteFormat.whole(memory.total))")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if memory.pressure != .normal {
+                Text(pressureText).foregroundStyle(.secondary)
             }
-            .font(.system(size: 12))
-            .lineLimit(1)
-
-            DotBar(
-                widths: AnimatableVector(values: widths),
-                scan: 0,
-                colors: colors,
-                rows: 3,
-                isAnimating: isAnimating
-            )
-            .animation(.spring(duration: 0.8), value: widths)
         }
+        .font(.system(size: 12))
+        .lineLimit(1)
         .accessibilityElement(children: .combine)
-    }
-
-    /// The disk pages are part of the app memory that macOS reports, so the strip takes them out of that part.
-    private var widths: [Double] {
-        guard memory.total > 0 else { return [] }
-        let total = Double(memory.total)
-        let disk = min(diskHeld, memory.app)
-        return [disk, memory.app - disk, memory.wired, memory.compressed].map { Double($0) / total }
+        .help("RamDisk holds \(ByteFormat.string(diskHeld)) of Mac memory.")
     }
 
     private var pressureColor: Color {
@@ -331,58 +422,9 @@ private struct MemoryRow: View {
 
     private var pressureText: String {
         switch memory.pressure {
-        case .normal: "Pressure normal"
-        case .warning: "Pressure high"
-        case .critical: "Pressure critical"
-        }
-    }
-}
-
-private struct SuggestionRow: View {
-    let model: AppModel
-
-    var body: some View {
-        let suggestion = Suggestion.make(status: model.status, clearing: model.clearing)
-        HStack(spacing: 8) {
-            icon(suggestion.tone)
-                .frame(width: 14)
-            Text(suggestion.text)
-                .font(.system(size: 12))
-                .foregroundStyle(.primary.opacity(0.75))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if let title = suggestion.actionTitle, let action = suggestion.action {
-                Button(title) {
-                    switch action {
-                    case .clear(let category): model.clear(category)
-                    case .reclaim: model.reclaimMemory()
-                    }
-                }
-                .buttonStyle(PanelButtonStyle())
-                .disabled(model.clearing != nil || model.isBusy)
-            }
-        }
-        .frame(minHeight: 24)
-    }
-
-    @ViewBuilder
-    private func icon(_ tone: Suggestion.Tone) -> some View {
-        switch tone {
-        case .category(let category):
-            CategoryIcon(category: category)
-        case .done:
-            Image(systemName: "checkmark")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.green)
-        case .warning:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(.yellow)
-        case .memory:
-            Image(systemName: "memorychip")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.6))
+        case .normal: "Normal pressure"
+        case .warning: "High pressure"
+        case .critical: "Critical pressure"
         }
     }
 }

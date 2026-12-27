@@ -3,6 +3,16 @@ import SwiftUI
 
 /// A borderless panel in place of `NSPopover`, so the panel draws its own glass card without the popover arrow.
 final class PopupPanel: NSPanel {
+    var onEscape: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.charactersIgnoringModifiers == "\u{1b}" {
+            onEscape?()
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -37,6 +47,7 @@ final class PopupPanelController {
             backing: .buffered,
             defer: true
         )
+        panel.onEscape = { [weak self] in self?.dismiss() }
         panel.contentViewController = hostingController
         panel.isOpaque = false
         panel.backgroundColor = .clear

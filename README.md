@@ -63,8 +63,9 @@ The exit code is 0 for success, 1 for a failure, 64 for incorrect arguments and 
 
 ### Keeping temporary files across ejects
 
-Leave **Keep Contents** enabled and choose **Open Temporary Folder**
-or use `ramdisk tmp`. The same path points to the managed volume’s `tmp` while
+Leave **Keep Contents** enabled and use `ramdisk tmp` or choose **Open Temporary Folder**.
+While mounted, hold Option in the menu to change **Show in Finder** to **Open Temporary Folder**.
+The same path points to the managed volume’s `tmp` while
 mounted and the verified SSD copy after eject. Files edited there while ejected
 return on the next mount. Close writers before switching. Open file descriptors
 stay with their original filesystem. This does not redirect macOS system temporary
