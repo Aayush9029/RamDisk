@@ -37,21 +37,18 @@ ln -s "$HOME/Library/Application Support/RamDisk/bin/ramdisk" ~/.local/bin/ramdi
 
 The link stays valid when you update the app.
 
+Run `ramdisk` to see the disk, the memory and the agent folders. `ramdisk -w` keeps the view live.
+
 | Command | Result |
 |---------|--------|
-| `ramdisk status [--json]` | Show the disk and memory state |
-| `ramdisk mount`, `ramdisk eject [--force]` | Mount or eject the disk |
-| `ramdisk reclaim` | Make a new disk with the same files, to return memory or apply a new size |
-| `ramdisk save` | Save the files to the SSD now |
-| `ramdisk clear <builds\|caches\|tmp> --yes` | Delete everything in one folder |
-| `ramdisk config [--json]` | Show the settings |
-| `ramdisk config get <setting>` | Print one setting |
-| `ramdisk config set <setting> <value>` | Change one setting |
-| `ramdisk path`, `ramdisk tmp`, `ramdisk open [tmp]` | Print or open the disk and its temporary folder |
-| `ramdisk workspace`, `capture`, `remove`, `workspaces`, `log` | Work with agent folders |
-| `ramdisk agents`, `connect <agent>`, `disconnect <agent>` | Manage the agent connections |
+| `ramdisk [-w] [--json]` | See the disk |
+| `ramdisk mount`, `ramdisk eject [--force]` | Create or eject the disk |
+| `ramdisk clear <builds\|caches\|tmp> [--yes]` | Empty one folder. A script must add `--yes`. |
+| `ramdisk config [setting] [value]` | Show or change the settings, such as `ramdisk config size 8GB` |
+| `ramdisk agents [connect\|disconnect <agent>]` | Show or connect the agents |
+| `ramdisk workspace`, `capture`, `remove` | Make a folder, save piped output, delete a folder |
 
-`ramdisk help` lists every command, and `ramdisk help <command>` explains one.
+`ramdisk help <command>` explains one command, and `ramdisk help all` lists the rest. Colors and bars appear only in a terminal. Piped output stays plain, and `NO_COLOR` turns the colors off.
 
 | Setting | Values |
 |---------|--------|

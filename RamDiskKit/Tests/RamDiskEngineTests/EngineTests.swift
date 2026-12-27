@@ -894,12 +894,14 @@ private final class CapturedOutput: Sendable {
 }
 
 @Suite struct CommandLineTests {
-    private func run(_ arguments: [String], _ backend: any HelperBackend) async -> (code: Int32, output: String, errors: String) {
+    private func run(
+        _ arguments: [String], _ backend: any HelperBackend, terminal: Terminal? = nil, confirm: (@Sendable (String) -> Bool)? = nil
+    ) async -> (code: Int32, output: String, errors: String) {
         let output = CapturedOutput(), errors = CapturedOutput()
         let code = await RamDiskCommandLine.run(
             arguments[0], Array(arguments.dropFirst()), helper: backend,
             support: FileManager.default.temporaryDirectory.appendingPathComponent("ramdisk-tests-unused"),
-            output: { output.add($0) }, errors: { errors.add($0) }
+            terminal: terminal, confirm: confirm, output: { output.add($0) }, errors: { errors.add($0) }
         )
         return (code, output.text, errors.text)
     }
@@ -961,6 +963,29 @@ private final class CapturedOutput: Sendable {
             #expect(result.code == 0 && result.output.hasPrefix("usage: ramdisk"))
         }
         #expect(await backend.commands.isEmpty)
+    }
+
+    @Test func clearOnATerminalDeletesOnlyAfterAYes() async {
+        let backend = FakeBackend(mountRoot: "/Volumes/Fake", mounted: true)
+        #expect(await run(["clear", "tmp"], backend, terminal: Terminal()) { _ in false }.code == 1)
+        #expect(await backend.commands.isEmpty)
+        #expect(await run(["clear", "tmp"], backend, terminal: Terminal()) { _ in true }.code == 0)
+        #expect(await backend.commands == [.clear(.temp)])
+    }
+
+    @Test func shortFormsMatchTheLongForms() async {
+        let backend = FakeBackend(mountRoot: "/Volumes/Fake", mounted: true)
+        #expect(await run(["config", "retention", "2d"], backend).output == "retention = 48h")
+        #expect(await run(["config", "retention"], backend).output == run(["config", "get", "retention"], backend).output)
+        #expect(await run(["agents", "connect", "codex"], backend).code == 0)
+        #expect(await backend.commands.last == .setAgentConnected(.codex, true))
+        #expect(await run(["--json"], backend).output == run(["status", "--json"], backend).output)
+    }
+
+    @Test func theBarShowsSmallPartsAndNeverOverflows() {
+        #expect(Terminal.cells([1, 0, 500], of: 1000, width: 40) == [1, 0, 20])
+        #expect(Terminal.cells([1, 1, 1, 997, 400], of: 1000, width: 10).reduce(0, +) == 10)
+        #expect(Terminal.cells([5], of: 0, width: 10) == [0])
     }
 
     @Test func anUnreachableHelperHasItsOwnExitCode() async {

@@ -2,25 +2,7 @@ import RamDiskCore
 import SwiftUI
 
 extension UsageCategory {
-    /// The bar and the legend use this order. It keeps the colors in spectrum order, with the fixed file system cost last.
-    static let displayOrder: [UsageCategory] = [
-        .codex, .antigravity, .openCode, .t3Code, .builds, .caches, .temp, .other, .claudeCode, .system,
-    ]
-
-    var barColor: BarColor {
-        switch self {
-        case .codex: BarColor(0x3D8BFF)
-        case .antigravity: BarColor(0x14CFBA)
-        case .openCode: BarColor(0x34D058)
-        case .t3Code: BarColor(0xFF2E93)
-        case .builds: BarColor(0xA862FF)
-        case .caches: BarColor(0x1FD3EE)
-        case .temp: BarColor(0xFFD426)
-        case .other: BarColor(0xA3ACBB)
-        case .claudeCode: BarColor(0xFF8A24)
-        case .system: BarColor(0xFF3B50)
-        }
-    }
+    var barColor: BarColor { BarColor(hexColor) }
 
     var symbol: String {
         switch self {

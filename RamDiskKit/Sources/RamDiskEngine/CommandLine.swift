@@ -2,9 +2,16 @@ import Foundation
 import RamDiskCore
 
 public enum RamDiskCommandLine {
+    enum Group: String, CaseIterable {
+        case disk = "Disk"
+        case folders = "Scratch folders"
+        case more = "More"
+    }
+
     struct Command {
         let name: String
         var arguments = ""
+        let group: Group
         let summary: String
         var details = ""
 
@@ -16,61 +23,71 @@ public enum RamDiskCommandLine {
     }
 
     static let commands = [
-        Command(name: "status", arguments: "[--json]", summary: "Show the disk and memory state"),
-        Command(name: "mount", summary: "Create and mount the RAM disk, and print its path"),
-        Command(name: "eject", arguments: "[--force]", summary: "Eject the RAM disk", details: """
+        Command(name: "status", arguments: "[-w] [--json]", group: .disk, summary: "See the disk; -w keeps it live", details: """
+            “ramdisk” without a command does the same. -w or --watch redraws every second until you press q.
+            """),
+        Command(name: "mount", group: .disk, summary: "Create the disk"),
+        Command(name: "eject", arguments: "[--force]", group: .disk, summary: "Eject the disk", details: """
             Saves the files first when keep-contents is on. When it is off, the files are deleted.
             --force also ejects a disk that is in use, but only when keep-contents is off.
             """),
-        Command(name: "reclaim", summary: "Make a new disk with the same files, to return memory to macOS", details: """
-            Also applies a changed size or name. Close programs that use the disk first.
+        Command(name: "clear", arguments: "<folder> [--yes]", group: .disk, summary: "Empty builds, caches or tmp", details: """
+            Asks before it deletes. A script must add --yes.
             """),
-        Command(name: "save", summary: "Save the files to the SSD now"),
-        Command(name: "clear", arguments: "<builds|caches|tmp> --yes", summary: "Delete everything in one folder of the disk", details: """
-            Without --yes, only shows how much the folder holds.
+        Command(name: "config", arguments: "[setting] [value]", group: .disk, summary: "Show or change the settings", details: """
+            ramdisk config             Show every setting, or add --json
+            ramdisk config size        Print one setting
+            ramdisk config size 8GB    Change one setting
             """),
-        Command(name: "config", arguments: "[--json]", summary: "Show the settings"),
-        Command(name: "config get", arguments: "<setting>", summary: "Print one setting"),
-        Command(name: "config set", arguments: "<setting> <value>", summary: "Change one setting"),
-        Command(name: "path", summary: "Print the mount path"),
-        Command(name: "tmp", summary: "Print the temporary path that follows the disk to SSD"),
-        Command(name: "open", arguments: "[tmp]", summary: "Open the disk or its temporary folder in Finder"),
-        Command(name: "workspace", arguments: "[name] [--bytes estimate]", summary: "Print a scratch path, falling back to disk when needed"),
-        Command(name: "capture", arguments: "[name] [--bytes limit]", summary: "Stream stdin to a log, spill to disk and print the final path"),
-        Command(name: "remove", arguments: "<path>", summary: "Remove an agent workspace from RAM or disk"),
-        Command(name: "workspaces", arguments: "[--json]", summary: "List the workspaces with their size, age and location"),
-        Command(name: "log", arguments: "[count]", summary: "Show the latest workspace events"),
-        Command(name: "agents", summary: "List the agents and their connections"),
-        Command(name: "connect", arguments: "<agent>", summary: "Connect claude, codex, antigravity or opencode"),
-        Command(name: "disconnect", arguments: "<agent>", summary: "Remove the RamDisk MCP server from an agent"),
-        Command(name: "mcp", summary: "Run the MCP server on stdio"),
-        Command(name: "version", summary: "Print the app version"),
-        Command(name: "help", arguments: "[command]", summary: "Show this list, or the help for one command"),
+        Command(name: "agents", arguments: "[connect|disconnect <agent>]", group: .disk, summary: "Show or connect the agents", details: """
+            The agent is claude, codex, antigravity or opencode.
+            """),
+        Command(name: "workspace", arguments: "[name] [--bytes size]", group: .folders, summary: "Make a folder and print its path", details: """
+            Uses the SSD when the disk is ejected or memory is low.
+            """),
+        Command(name: "capture", arguments: "[name] [--bytes limit]", group: .folders, summary: "Save piped output to a log", details: """
+            Moves the log to the SSD when it outgrows the limit, and prints the final path.
+            """),
+        Command(name: "remove", arguments: "<path>", group: .folders, summary: "Delete a folder"),
+        Command(name: "workspaces", arguments: "[--json]", group: .more, summary: "List every folder"),
+        Command(name: "log", arguments: "[count]", group: .more, summary: "Show the latest folder events"),
+        Command(name: "reclaim", group: .more, summary: "Return the memory of deleted files to macOS", details: """
+            Makes a new disk with the same files. Also applies a changed size or name.
+            Close programs that use the disk first.
+            """),
+        Command(name: "save", group: .more, summary: "Save the files to the SSD now"),
+        Command(name: "open", arguments: "[tmp]", group: .more, summary: "Open the disk in Finder"),
+        Command(name: "path", group: .more, summary: "Print the mount path"),
+        Command(name: "tmp", group: .more, summary: "Print the tmp path that also works after an eject"),
+        Command(name: "connect", arguments: "<agent>", group: .more, summary: "Same as agents connect"),
+        Command(name: "disconnect", arguments: "<agent>", group: .more, summary: "Same as agents disconnect"),
+        Command(name: "mcp", group: .more, summary: "Run the MCP server on stdio"),
+        Command(name: "version", group: .more, summary: "Print the app version"),
     ]
 
-    static var usage: String {
-        let lines = commands.map { command in
-            let start = "  ramdisk \(command.synopsis)"
-            return start.count < 38
-                ? start.padding(toLength: 38, withPad: " ", startingAt: 0) + command.summary
-                : start + "\n" + String(repeating: " ", count: 38) + command.summary
+    static func usage(all: Bool = false, terminal: Terminal? = nil) -> String {
+        let style = terminal ?? Terminal()
+        let shown = commands.filter { all || $0.group != .more }
+        let column = (shown.map(\.synopsis.count).max() ?? 0) + 3
+        var lines = [style.bold("ramdisk") + ": a disk in memory for temporary files"]
+        for group in Group.allCases where all || group != .more {
+            lines += ["", style.bold(group.rawValue)]
+            lines += shown.filter { $0.group == group }.map { command in
+                let gap = String(repeating: " ", count: column - command.synopsis.count)
+                let arguments = command.arguments.isEmpty ? "" : " " + style.dim(command.arguments)
+                return "  " + command.name + arguments + gap + command.summary
+            }
         }
-        return """
-        ramdisk: control the RamDisk app from a terminal.
-
-        \(lines.joined(separator: "\n"))
-
-        Exit codes: 0 success, 1 failure, 64 incorrect arguments, 69 the helper does not respond.
-        """
+        lines += ["", all
+            ? "Exit codes: 0 success, 1 failure, 64 incorrect arguments, 69 the helper does not respond."
+            : "“ramdisk help <command>” explains one. “ramdisk help all” lists the rest."]
+        return lines.joined(separator: "\n")
     }
 
     static func help(for name: String) -> String? {
-        let matches = commands.filter { $0.name == name || $0.name.hasPrefix(name + " ") }
-        guard !matches.isEmpty else { return nil }
-        var sections = matches.map { command in
-            ["usage: ramdisk \(command.synopsis)", "  \(command.summary).", command.details]
-                .filter { !$0.isEmpty }.joined(separator: "\n")
-        }
+        guard let command = commands.first(where: { $0.name == name }) else { return nil }
+        var sections = [["usage: ramdisk \(command.synopsis)", "  \(command.summary).", command.details]
+            .filter { !$0.isEmpty }.joined(separator: "\n")]
         if name == "config" {
             sections.append("Settings:\n" + Setting.allCases.map {
                 "  " + $0.rawValue.padding(toLength: 16, withPad: " ", startingAt: 0) + $0.help
@@ -81,7 +98,7 @@ public enum RamDiskCommandLine {
 
     public static func main() -> Never {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        let command = arguments.first ?? "help"
+        let command = arguments.first ?? "status"
 
         // launchd starts the helper without arguments and sets this variable to the job label.
         let isLaunchdJob = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == RamDiskConstants.machService
@@ -89,11 +106,18 @@ public enum RamDiskCommandLine {
             runAgent()
         }
 
+        let terminal = Terminal.detect()
+        let confirm = terminal != nil && isatty(STDIN_FILENO) == 1 ? ask : nil
         Task {
-            let code = await run(command, Array(arguments.dropFirst()))
+            let code = await run(command, Array(arguments.dropFirst()), terminal: terminal, confirm: confirm)
             exit(code)
         }
         dispatchMain()
+    }
+
+    private static let ask: @Sendable (String) -> Bool = { question in
+        FileHandle.standardOutput.write(Data((question + " [y/N] ").utf8))
+        return ["y", "yes"].contains(readLine()?.lowercased() ?? "")
     }
 
     private static func runAgent() -> Never {
@@ -130,11 +154,16 @@ public enum RamDiskCommandLine {
         helper: any HelperBackend = HelperConnection(),
         support: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/\(RamDiskConstants.supportFolderName)"),
+        terminal: Terminal? = nil,
+        confirm: (@Sendable (String) -> Bool)? = nil,
         output: @Sendable (String) -> Void = { print($0) },
         errors: @Sendable (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
     ) async -> Int32 {
+        let isStatusOption = ["-w", "--watch", "--json"].contains(command)
+        let arguments = isStatusOption ? [command] + arguments : arguments
+        let command = isStatusOption ? "status" : command
         do {
-            try await perform(command, arguments, helper: helper, support: support, output: output)
+            try await perform(command, arguments, helper: helper, support: support, terminal: terminal, confirm: confirm, output: output)
             return 0
         } catch let error as UsageError {
             errors("ramdisk: \(error.message)")
@@ -151,10 +180,17 @@ public enum RamDiskCommandLine {
         _ arguments: [String],
         helper: any HelperBackend,
         support: URL,
+        terminal: Terminal?,
+        confirm: (@Sendable (String) -> Bool)?,
         output: @Sendable (String) -> Void
     ) async throws {
+        let dashboard = terminal.map(Dashboard.init)
+        func done(_ text: String) {
+            if let terminal { output(terminal.done(text)) }
+        }
         if ["help", "--help", "-h"].contains(command) {
-            guard let topic = arguments.first else { return output(usage) }
+            guard let topic = arguments.first else { return output(usage(terminal: terminal)) }
+            if arguments == ["all"] { return output(usage(all: true, terminal: terminal)) }
             guard let text = help(for: arguments.joined(separator: " ")) else {
                 throw UsageError("There is no command “\(topic)”.")
             }
@@ -172,28 +208,59 @@ public enum RamDiskCommandLine {
             try check(arguments)
             output(MCPServer.appVersion)
         case "status":
-            try check(arguments, flags: ["--json"])
+            try check(arguments, flags: ["--json", "--watch", "-w"])
+            let isLive = arguments.contains("-w") || arguments.contains("--watch")
+            guard !isLive || arguments.count == 1 else { throw UsageError("--watch does not take another option.") }
+            guard let dashboard else {
+                if isLive { throw UsageError("--watch needs a terminal.") }
+                let status = try await helper.status()
+                return output(try arguments.contains("--json") ? json(status) : summary(status))
+            }
+            if isLive {
+                try await Dashboard.watch(helper: helper) { (try? await workspaces(helper)) ?? [] }
+            }
             let status = try await helper.status()
-            output(try arguments.contains("--json") ? json(status) : summary(status))
+            if arguments.contains("--json") { return output(try json(status)) }
+            let list = (try? await workspaces(helper)) ?? []
+            output(dashboard.overview(status, workspaces: list).joined(separator: "\n"))
         case "mount":
             try check(arguments)
-            output(try await helper.mount())
+            let path = try await Terminal.working("Creating the disk", on: terminal) { try await helper.mount() }
+            output(terminal?.done("Mounted \(path)") ?? path)
         case "eject":
             try check(arguments, flags: ["--force"])
-            try await helper.run(.eject(force: arguments.contains("--force")))
+            let before = try? await helper.status()
+            try await Terminal.working("Ejecting", on: terminal) {
+                try await helper.run(.eject(force: arguments.contains("--force")))
+            }
+            done(before?.disk.isMounted == false ? "The disk was not mounted."
+                : before?.configuration.keepContents == true ? "Ejected. Your files are on the SSD and return at the next mount."
+                : "Ejected.")
         case "reclaim":
             try check(arguments)
-            try await helper.run(.reclaimMemory)
+            let before = try? await helper.status().disk.memoryHeld
+            try await Terminal.working("Making a new disk with the same files", on: terminal) {
+                try await helper.run(.reclaimMemory)
+            }
+            if terminal != nil {
+                let after = try? await helper.status().disk.memoryHeld
+                if let before, let after, before > after {
+                    done("Returned \(ByteFormat.string(before - after)) of memory to macOS.")
+                } else {
+                    done("Made a new disk with the same files.")
+                }
+            }
         case "save":
             try check(arguments)
             guard try await helper.status().configuration.keepContents else {
                 throw Failure(errorDescription: "keep-contents is off, so a saved copy would not be restored.")
             }
-            try await helper.run(.saveSnapshot)
+            try await Terminal.working("Saving", on: terminal) { try await helper.run(.saveSnapshot) }
+            done("Saved to the SSD.")
         case "clear":
-            try await clear(arguments, helper: helper)
+            if let freed = try await clear(arguments, helper: helper, terminal: terminal, confirm: confirm) { done(freed) }
         case "config":
-            try await config(arguments, helper: helper, output: output)
+            try await config(arguments, helper: helper, dashboard: dashboard, output: output)
         case "tmp":
             try check(arguments)
             let status = try await helper.status()
@@ -232,22 +299,26 @@ public enum RamDiskCommandLine {
             }
         case "workspaces":
             try check(arguments, flags: ["--json"])
-            let text = try await helper.route(.list)
-            if arguments.contains("--json") { return output(text) }
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let list = try decoder.decode([Workspace].self, from: Data(text.utf8))
-            output(list.isEmpty ? "No workspaces." : list.map(line).joined(separator: "\n"))
+            if arguments.contains("--json") { return output(try await helper.route(.list)) }
+            let list = try await workspaces(helper)
+            let rows = dashboard?.table(list).map { "  " + $0 } ?? list.map(line)
+            output(list.isEmpty ? "No workspaces." : rows.joined(separator: "\n"))
         case "log":
             try check(arguments, values: 0...1)
             let count = arguments.first.map { Int($0) ?? 0 } ?? 40
             guard count > 0 else { throw UsageError("log needs a positive whole number.") }
-            output(EventLog(support: support).recent(count).joined(separator: "\n"))
+            let events = EventLog(support: support).recent(count)
+            output((dashboard?.events(events) ?? events).joined(separator: "\n"))
         case "remove":
             try check(arguments, values: 1...1)
             output(try await helper.route(.remove(path: arguments[0])))
         case "agents":
+            if let action = arguments.first, ["connect", "disconnect"].contains(action) {
+                return try await perform(action, Array(arguments.dropFirst()), helper: helper, support: support,
+                                         terminal: terminal, confirm: confirm, output: output)
+            }
             try check(arguments)
+            if let dashboard { return output(dashboard.agents(try await helper.status().agents).joined(separator: "\n")) }
             output(try await helper.status().agents.map { agent in
                 let state = agent.isConnected ? "connected" : agent.isInstalled ? "not connected" : "not installed"
                 return agent.kind.folderName.padding(toLength: 14, withPad: " ", startingAt: 0) + state
@@ -258,6 +329,7 @@ public enum RamDiskCommandLine {
                 throw UsageError("The agent is claude, codex, antigravity or opencode.")
             }
             try await helper.run(.setAgentConnected(kind, command == "connect"))
+            done("\(kind.displayName) is \(command)ed.")
         default:
             throw UsageError("There is no command “\(command)”.")
         }
@@ -276,26 +348,47 @@ public enum RamDiskCommandLine {
         }
     }
 
-    private static func clear(_ arguments: [String], helper: any HelperBackend) async throws {
+    private static func workspaces(_ helper: any HelperBackend) async throws -> [Workspace] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([Workspace].self, from: Data(try await helper.route(.list).utf8))
+    }
+
+    /// Returns what to tell a person who watches the terminal.
+    private static func clear(
+        _ arguments: [String], helper: any HelperBackend, terminal: Terminal?, confirm: (@Sendable (String) -> Bool)?
+    ) async throws -> String? {
         try check(arguments, flags: ["--yes"], values: 1...1)
         let categories: [String: UsageCategory] = ["builds": .builds, "caches": .caches, "tmp": .temp]
         guard let name = arguments.first(where: { $0 != "--yes" }), let category = categories[name] else {
             throw UsageError("The folder is builds, caches or tmp.")
         }
-        guard arguments.contains("--yes") else {
+        if !arguments.contains("--yes") {
             let disk = try await helper.status().disk
             guard disk.isMounted else { throw DiskError.notMounted }
-            throw UsageError("\(name) holds \(ByteFormat.string(disk[category].bytes)). Add --yes to delete it.")
+            let size = ByteFormat.string(disk[category].bytes)
+            guard let confirm else { throw UsageError("\(name) holds \(size). Add --yes to delete it.") }
+            guard confirm("Delete everything in \(name) (\(size))?") else {
+                throw Failure(errorDescription: "Cancelled. Nothing was deleted.")
+            }
         }
-        try await helper.run(.clear(category))
+        try await Terminal.working("Clearing \(name)", on: terminal) { try await helper.run(.clear(category)) }
+        return "Cleared \(name)."
     }
 
-    private static func config(_ arguments: [String], helper: any HelperBackend, output: @Sendable (String) -> Void) async throws {
+    private static func config(
+        _ arguments: [String], helper: any HelperBackend, dashboard: Dashboard?, output: @Sendable (String) -> Void
+    ) async throws {
+        var arguments = arguments
+        if let first = arguments.first, !["get", "set", "--json"].contains(first) {
+            arguments.insert(arguments.count == 1 ? "get" : "set", at: 0)
+        }
         switch arguments.first {
         case nil, "--json":
             try check(arguments, flags: ["--json"])
             let configuration = try await helper.status().configuration
             if arguments.contains("--json") { return output(try json(configuration)) }
+            if let dashboard { return output(dashboard.settings(configuration).joined(separator: "\n")) }
             output(Setting.allCases.map {
                 $0.rawValue.padding(toLength: 16, withPad: " ", startingAt: 0) + $0.text(in: configuration)
             }.joined(separator: "\n"))
@@ -304,7 +397,7 @@ public enum RamDiskCommandLine {
             let setting = try Setting(argument: arguments[1])
             output(setting.text(in: try await helper.status().configuration))
         case "set":
-            guard arguments.count == 3 else { throw UsageError("config set needs a setting and a value.") }
+            guard arguments.count == 3 else { throw UsageError("config needs one setting and one value.") }
             let setting = try Setting(argument: arguments[1])
             let status = try await helper.status()
             var configuration = status.configuration
@@ -336,7 +429,7 @@ public enum RamDiskCommandLine {
 
     private static func line(_ workspace: Workspace) -> String {
         let idle = max(0, Int(Date().timeIntervalSince(workspace.modified)))
-        let age = idle < 3600 ? "\(idle / 60) min" : idle < 172_800 ? "\(idle / 3600) h" : "\(idle / 86400) d"
+        let age = idle < 60 ? "0 min" : Dashboard.age(workspace.modified)
         let columns = [
             workspace.onRAM == true ? "RAM" : "SSD",
             ByteFormat.string(workspace.bytes ?? 0).padding(toLength: 9, withPad: " ", startingAt: 0),
