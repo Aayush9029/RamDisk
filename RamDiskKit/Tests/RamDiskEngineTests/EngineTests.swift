@@ -999,6 +999,21 @@ private final class CapturedOutput: Sendable {
         #expect(Dashboard.handle("t", prompt: .clear, status: status) == .run("Clearing tmp", .clear(.temp)))
     }
 
+    @Test func fileSystemCostShowsOnlyWhenItExplainsMissingSpace() {
+        var status = HelperStatus()
+        status.disk.isMounted = true
+        status.disk.capacity = 6 << 30
+        let screen = { Dashboard(terminal: Terminal()).overview(status, workspaces: []).joined(separator: "\n") }
+
+        status.disk.used = 21 << 20
+        status.disk[.system].bytes = 21 << 20
+        #expect(screen().contains("Empty") && !screen().contains("21 MB"))
+
+        status.disk.used = 1 << 30
+        status.disk[.system].bytes = 1 << 30
+        #expect(screen().contains("Overhead") && screen().contains("1.0 GB used"))
+    }
+
     @Test func aTypingErrorSuggestsTheCommand() {
         #expect(RamDiskCommandLine.closest(to: "staus") == "status")
         #expect(RamDiskCommandLine.closest(to: "frobnicate") == nil)

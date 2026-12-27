@@ -19,13 +19,18 @@ struct Dashboard {
             : disk.isMounted ? terminal.paint("● " + state, .good) : terminal.dim("○ " + state)
         lines += [terminal.bold(title) + "  " + terminal.dim(path) + "  " + badge, ""]
 
-        let usages = UsageCategory.displayOrder.map { disk[$0] }.filter { $0.bytes > 0 }
-        let bar = terminal.bar(usages.map { ($0.bytes, .hex($0.category.hexColor)) }, of: disk.capacity, width: width)
+        let filesUsed = Self.visibleUse(disk)
+        let usages = UsageCategory.displayOrder.map { disk[$0] }
+            .filter { $0.bytes > 0 && ($0.category != .system || Self.showsOverhead(disk)) }
+        let color = { (category: UsageCategory) in Terminal.Tone.hex(category == .system ? 0x8A92A0 : category.hexColor) }
+        let bar = terminal.bar(usages.map { ($0.bytes, color($0.category)) }, of: disk.capacity, width: width)
         lines += [bar, bar, bar]
 
-        if disk.isMounted {
-            let used = ByteFormat.string(disk.used)
-            let share = " used, \(Self.percent(disk.used, of: disk.capacity))"
+        if disk.isMounted, usages.isEmpty {
+            lines.append(terminal.bold("Empty") + terminal.dim(Terminal.fitRight("\(ByteFormat.string(disk.free)) free", width - 5)))
+        } else if disk.isMounted {
+            let used = ByteFormat.string(filesUsed)
+            let share = " used, \(Self.percent(filesUsed, of: disk.capacity))"
             let free = "\(ByteFormat.string(disk.free)) free of \(ByteFormat.string(disk.capacity))"
             lines += [terminal.bold(used) + terminal.dim(share + Terminal.fitRight(free, width - used.count - share.count)), ""]
             let largest = usages.map(\.bytes).max() ?? 0
@@ -33,8 +38,8 @@ struct Dashboard {
             for usage in usages.sorted(by: { $0.bytes > $1.bytes }) {
                 let filled = Terminal.cells([usage.bytes], of: largest, width: meter)[0]
                 let count = usage.category == .system ? "" : "\(usage.itemCount) \(usage.itemCount == 1 ? "item" : "items")"
-                lines.append(Terminal.fit(usage.category.displayName, 13)
-                    + terminal.paint(String(repeating: "━", count: filled), .hex(usage.category.hexColor))
+                lines.append(Terminal.fit(usage.category == .system ? "Overhead" : usage.category.displayName, 13)
+                    + terminal.paint(String(repeating: "━", count: filled), color(usage.category))
                     + String(repeating: " ", count: meter - filled)
                     + Terminal.fitRight(ByteFormat.string(usage.bytes), 9)
                     + terminal.dim(Terminal.fitRight(count, 12)))
@@ -45,7 +50,7 @@ struct Dashboard {
                 : "The next disk is \(ByteFormat.whole(status.configuration.sizeBytes))."))
         }
 
-        if !history.isEmpty {
+        if history.contains(where: { $0 > 0 }) {
             let peak = "peak \(ByteFormat.string(history.suffix((width - 13) * 2).max() ?? 0))"
             let labels = [terminal.bold(Terminal.fit("Disk use", 13)), terminal.dim(Terminal.fit(peak, 13)), String(repeating: " ", count: 13)]
             lines.append("")
@@ -85,7 +90,9 @@ struct Dashboard {
             case .reclaim:
                 lines += ["", hint(suggestion.text, "ramdisk reclaim")]
             case nil:
-                lines += ["", terminal.dim("ramdisk -w shows this live.")]
+                lines += ["", terminal.dim(usages.isEmpty
+                    ? "Agents put temporary files here. Make a folder yourself: ramdisk workspace"
+                    : "Live view: ramdisk -w")]
             }
         }
         return (lines + [""]).map { $0.isEmpty ? "" : "  " + $0 }
@@ -159,6 +166,17 @@ struct Dashboard {
         AgentKind.allCases.first { $0.folderName == owner }?.displayName ?? owner
     }
 
+    /// The `system` category is the used space that no file accounts for, mostly the fixed cost of APFS.
+    /// It appears only when it is large enough to explain missing space.
+    static func showsOverhead(_ disk: DiskState) -> Bool {
+        disk[.system].bytes >= max(64 << 20, disk.capacity / 20)
+    }
+
+    static func visibleUse(_ disk: DiskState) -> UInt64 {
+        let hidden = showsOverhead(disk) ? 0 : disk[.system].bytes
+        return disk.used > hidden ? disk.used - hidden : 0
+    }
+
     static func percent(_ part: UInt64, of whole: UInt64) -> String {
         guard whole > 0, part > 0 else { return "0%" }
         let value = Double(part) / Double(whole) * 100
@@ -230,7 +248,7 @@ struct Dashboard {
     static func watch(helper: any HelperBackend, workspaces load: () async -> [Workspace]) async throws -> Never {
         var status = try await helper.status()
         var workspaces = await load()
-        var history = [status.disk.used]
+        var history = [visibleUse(status.disk)]
         var prompt: Prompt?
         var connectionProblem: String?
         let job = Job()
@@ -267,7 +285,7 @@ struct Dashboard {
                 connectionProblem = error.localizedDescription
             }
             if tick.isMultiple(of: 50) { workspaces = await load() }
-            history = (history + [status.disk.used]).suffix(200)
+            history = (history + [visibleUse(status.disk)]).suffix(200)
         }
         fatalError("unreachable")
     }
