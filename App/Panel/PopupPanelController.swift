@@ -61,6 +61,12 @@ final class PopupPanelController {
         pinTopEdge()
         panel.alphaValue = 0
         panel.orderFrontRegardless()
+        if !panel.isVisible {
+            // After a hidden launch (`open -j`), AppKit keeps each window off screen until the app activates.
+            // `NSApp.isHidden` is false in that state, and `unhideWithoutActivation()` does not end it.
+            NSApp.activate()
+            panel.orderFrontRegardless()
+        }
         panel.makeKey()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
