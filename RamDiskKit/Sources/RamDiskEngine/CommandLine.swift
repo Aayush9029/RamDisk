@@ -23,8 +23,9 @@ public enum RamDiskCommandLine {
     }
 
     static let commands = [
-        Command(name: "status", arguments: "[-w] [--json]", group: .disk, summary: "See the disk; -w keeps it live", details: """
-            “ramdisk” without a command does the same. -w or --watch redraws every second until you press q.
+        Command(name: "status", arguments: "[-w] [--json]", group: .disk, summary: "See the disk, live with -w", details: """
+            “ramdisk” without a command does the same.
+            -w or --watch stays open, with keys to clear, eject, open and mount.
             """),
         Command(name: "mount", group: .disk, summary: "Create the disk"),
         Command(name: "eject", arguments: "[--force]", group: .disk, summary: "Eject the disk", details: """
@@ -68,20 +69,31 @@ public enum RamDiskCommandLine {
     static func usage(all: Bool = false, terminal: Terminal? = nil) -> String {
         let style = terminal ?? Terminal()
         let shown = commands.filter { all || $0.group != .more }
-        let column = (shown.map(\.synopsis.count).max() ?? 0) + 3
-        var lines = [style.bold("ramdisk") + ": a disk in memory for temporary files"]
+        var lines = [style.bold("ramdisk") + style.dim("  a disk in memory for temporary files")]
         for group in Group.allCases where all || group != .more {
-            lines += ["", style.bold(group.rawValue)]
-            lines += shown.filter { $0.group == group }.map { command in
-                let gap = String(repeating: " ", count: column - command.synopsis.count)
-                let arguments = command.arguments.isEmpty ? "" : " " + style.dim(command.arguments)
-                return "  " + command.name + arguments + gap + command.summary
-            }
+            lines += ["", style.dim(group.rawValue)]
+            lines += shown.filter { $0.group == group }.map { "  " + style.bold(Terminal.fit($0.name, 13)) + $0.summary }
         }
         lines += ["", all
             ? "Exit codes: 0 success, 1 failure, 64 incorrect arguments, 69 the helper does not respond."
-            : "“ramdisk help <command>” explains one. “ramdisk help all” lists the rest."]
+            : "Options: ramdisk help <command>. The rest: ramdisk help all."]
         return lines.joined(separator: "\n")
+    }
+
+    static func closest(to name: String) -> String? {
+        func distance(_ first: [Character], _ second: [Character]) -> Int {
+            var row = Array(0...second.count)
+            for (i, a) in first.enumerated() {
+                var diagonal = row[0]
+                row[0] = i + 1
+                for (j, b) in second.enumerated() {
+                    (diagonal, row[j + 1]) = (row[j + 1], min(row[j + 1] + 1, row[j] + 1, diagonal + (a == b ? 0 : 1)))
+                }
+            }
+            return row[second.count]
+        }
+        let best = commands.map { ($0.name, distance(Array(name), Array($0.name))) }.min { $0.1 < $1.1 }
+        return best.flatMap { $0.1 <= min(2, name.count / 2) ? $0.0 : nil }
     }
 
     static func help(for name: String) -> String? {
@@ -167,7 +179,8 @@ public enum RamDiskCommandLine {
             return 0
         } catch let error as UsageError {
             errors("ramdisk: \(error.message)")
-            errors(help(for: command) ?? "Run “ramdisk help” to see the commands.")
+            let guess = closest(to: command).map { "Did you mean “ramdisk \($0)”?" }
+            errors(help(for: command) ?? guess ?? "Run “ramdisk help” to see the commands.")
             return 64
         } catch {
             errors("ramdisk: \(error.localizedDescription)")

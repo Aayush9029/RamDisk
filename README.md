@@ -37,7 +37,7 @@ ln -s "$HOME/Library/Application Support/RamDisk/bin/ramdisk" ~/.local/bin/ramdi
 
 The link stays valid when you update the app.
 
-Run `ramdisk` to see the disk, the memory and the agent folders. `ramdisk -w` keeps the view live.
+Run `ramdisk` to see the disk, the memory and the agent folders. `ramdisk -w` keeps the view live, with keys to clear, eject, open and mount.
 
 | Command | Result |
 |---------|--------|

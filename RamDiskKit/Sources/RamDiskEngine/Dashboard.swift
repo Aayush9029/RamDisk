@@ -1,23 +1,23 @@
 import Darwin
 import Foundation
 import RamDiskCore
+import Synchronization
 
 /// The styled screens of the CLI.
 struct Dashboard {
     let terminal: Terminal
 
-    func overview(_ status: HelperStatus, workspaces: [Workspace], history: [UInt64] = []) -> [String] {
+    func overview(_ status: HelperStatus, workspaces: [Workspace], history: [UInt64] = [], isLive: Bool = false) -> [String] {
         let width = terminal.width
         let disk = status.disk
         var lines = [""]
 
-        let state = Self.activity(status.activity) ?? (disk.isMounted ? "mounted" : "not mounted")
+        let state = Self.activity(status.activity) ?? (disk.isMounted ? "mounted" : "ejected")
         let title = status.configuration.volumeName
-        let path = Terminal.fit(disk.mountPath ?? "", max(0, width - title.count - state.count - 4))
-        let stateTone: Terminal.Tone = status.activity.isBusy ? .warning : .good
-        lines.append(terminal.bold(title) + "  " + terminal.dim(path) + "  "
-            + (disk.isMounted || status.activity.isBusy ? terminal.paint(state, stateTone) : terminal.dim(state)))
-        lines.append("")
+        let path = Terminal.fit(disk.mountPath ?? "", max(0, width - title.count - state.count - 6))
+        let badge = status.activity.isBusy ? terminal.paint("● " + state, .warning)
+            : disk.isMounted ? terminal.paint("● " + state, .good) : terminal.dim("○ " + state)
+        lines += [terminal.bold(title) + "  " + terminal.dim(path) + "  " + badge, ""]
 
         let usages = UsageCategory.displayOrder.map { disk[$0] }.filter { $0.bytes > 0 }
         let bar = terminal.bar(usages.map { ($0.bytes, .hex($0.category.hexColor)) }, of: disk.capacity, width: width)
@@ -25,17 +25,19 @@ struct Dashboard {
 
         if disk.isMounted {
             let used = ByteFormat.string(disk.used)
-            let rest = " of \(ByteFormat.string(disk.capacity))  \(Self.percent(disk.used, of: disk.capacity))"
-            let free = "\(ByteFormat.string(disk.free)) free"
-            lines.append(terminal.bold(used) + rest + Terminal.fitRight(free, width - used.count - rest.count))
-            lines.append("")
-            for usage in usages {
+            let share = " used, \(Self.percent(disk.used, of: disk.capacity))"
+            let free = "\(ByteFormat.string(disk.free)) free of \(ByteFormat.string(disk.capacity))"
+            lines += [terminal.bold(used) + terminal.dim(share + Terminal.fitRight(free, width - used.count - share.count)), ""]
+            let largest = usages.map(\.bytes).max() ?? 0
+            let meter = width - 34
+            for usage in usages.sorted(by: { $0.bytes > $1.bytes }) {
+                let filled = Terminal.cells([usage.bytes], of: largest, width: meter)[0]
                 let count = usage.category == .system ? "" : "\(usage.itemCount) \(usage.itemCount == 1 ? "item" : "items")"
-                lines.append(terminal.paint("⣿", .hex(usage.category.hexColor)) + " "
-                    + Terminal.fit(usage.category.displayName, 12)
+                lines.append(Terminal.fit(usage.category.displayName, 13)
+                    + terminal.paint(String(repeating: "━", count: filled), .hex(usage.category.hexColor))
+                    + String(repeating: " ", count: meter - filled)
                     + Terminal.fitRight(ByteFormat.string(usage.bytes), 9)
-                    + terminal.dim(Terminal.fitRight(Self.percent(usage.bytes, of: disk.capacity), 6)
-                        + (count.isEmpty ? "" : "   " + count)))
+                    + terminal.dim(Terminal.fitRight(count, 12)))
             }
         } else {
             lines.append(terminal.dim(status.configuration.keepContents && status.hasSnapshot
@@ -43,11 +45,11 @@ struct Dashboard {
                 : "The next disk is \(ByteFormat.whole(status.configuration.sizeBytes))."))
         }
 
-        if history.count > 1 {
-            let recent = Array(history.suffix(width - 12))
-            lines += ["", terminal.bold("Disk use") + "    "
-                + terminal.paint(Terminal.sparkline(recent), .hex(0x3D8BFF)),
-                terminal.dim("            peak \(ByteFormat.string(recent.max() ?? 0))")]
+        if !history.isEmpty {
+            let peak = "peak \(ByteFormat.string(history.suffix((width - 13) * 2).max() ?? 0))"
+            let labels = [terminal.bold(Terminal.fit("Disk use", 13)), terminal.dim(Terminal.fit(peak, 13)), String(repeating: " ", count: 13)]
+            lines.append("")
+            lines += zip(labels, Terminal.graph(history, width: width - 13, height: 3)).map { $0 + terminal.paint($1, .hex(0x3D8BFF)) }
         }
 
         let memory = status.memory
@@ -56,11 +58,12 @@ struct Dashboard {
         case .warning: .warning
         case .critical: .bad
         }
-        lines += ["", terminal.bold("Mac memory") + "  "
-            + terminal.bar([(memory.used, tone)], of: memory.total, width: width - 12)]
-        var detail = "\(ByteFormat.string(memory.used)) of \(ByteFormat.string(memory.total)), \(memory.pressure.rawValue) pressure"
-        if disk.isMounted { detail += ", disk holds \(ByteFormat.string(disk.memoryHeld))" }
-        lines.append(terminal.dim("            " + detail))
+        lines += ["", terminal.bold(Terminal.fit("Mac memory", 13))
+            + terminal.bar([(memory.used, tone)], of: memory.total, width: width - 34)
+            + terminal.dim(Terminal.fitRight("\(ByteFormat.string(memory.used)) of \(ByteFormat.string(memory.total))", 21))]
+        if memory.pressure != .normal {
+            lines.append(String(repeating: " ", count: 13) + terminal.paint("Memory pressure is \(memory.pressure == .critical ? "critical" : "high").", tone))
+        }
 
         if !workspaces.isEmpty {
             lines += ["", terminal.bold("Workspaces") + terminal.dim("  \(workspaces.count)")]
@@ -71,6 +74,7 @@ struct Dashboard {
         if let error = status.lastError {
             lines += ["", terminal.paint("! ", .bad) + error]
         }
+        if isLive { return (lines + [""]).map { $0.isEmpty ? "" : "  " + $0 } }
         if !disk.isMounted {
             if !status.activity.isBusy { lines += ["", hint("Create the disk.", "ramdisk mount")] }
         } else {
@@ -81,7 +85,7 @@ struct Dashboard {
             case .reclaim:
                 lines += ["", hint(suggestion.text, "ramdisk reclaim")]
             case nil:
-                break
+                lines += ["", terminal.dim("ramdisk -w shows this live.")]
             }
         }
         return (lines + [""]).map { $0.isEmpty ? "" : "  " + $0 }
@@ -94,7 +98,7 @@ struct Dashboard {
             let isOnRAM = workspace.onRAM == true
             let age = workspace.sessionEnded == true ? "ended" : Self.age(workspace.modified)
             return terminal.paint("⣿", .hex((kind?.category ?? .other).hexColor)) + " "
-                + Terminal.fit(workspace.name, max(8, terminal.width - 40)) + " " + terminal.dim(owner)
+                + Terminal.fit(Self.shortName(workspace.name), max(8, terminal.width - 40)) + " " + terminal.dim(owner)
                 + Terminal.fitRight(ByteFormat.string(workspace.bytes ?? 0), 9) + "  "
                 + (isOnRAM ? "RAM" : terminal.paint("SSD", .warning)) + terminal.dim(Terminal.fitRight(age, 8))
         }
@@ -136,7 +140,7 @@ struct Dashboard {
             let bytes = (event[isNew ? "expectedBytes" : "bytes"] as? NSNumber)?.uint64Value ?? 0
             let place = event["onRAM"] as? Bool == false ? terminal.paint("SSD", .warning) : "RAM"
             let mark = isNew ? terminal.paint("+", .good) : terminal.dim("−")
-            return "  \(stamp)\(mark) \(Terminal.fit(name, max(8, terminal.width - 47))) "
+            return "  \(stamp)\(mark) \(Terminal.fit(Self.shortName(name), max(8, terminal.width - 47))) "
                 + terminal.dim(Terminal.fit(Self.displayName(event["owner"] as? String ?? ""), 12))
                 + Terminal.fitRight(ByteFormat.string(bytes), 9) + "  " + place
         }
@@ -144,6 +148,11 @@ struct Dashboard {
 
     private func hint(_ text: String, _ command: String) -> String {
         terminal.paint("→", .hex(0x3D8BFF)) + " \(text)  " + terminal.bold(command)
+    }
+
+    /// Leaves out the random suffix that keeps folder names unique.
+    static func shortName(_ name: String) -> String {
+        name.replacing(/-[0-9a-f]{12}$/, with: "")
     }
 
     private static func displayName(_ owner: String) -> String {
@@ -173,35 +182,126 @@ struct Dashboard {
         }
     }
 
+    enum Prompt: Equatable { case clear, eject }
+
+    enum KeyResult: Equatable {
+        case none
+        case ask(Prompt)
+        case run(String, HelperCommand)
+    }
+
+    /// Every command that deletes files needs a second key.
+    static func handle(_ key: Character, prompt: Prompt?, status: HelperStatus) -> KeyResult {
+        switch (prompt, key) {
+        case (.clear, "b"): .run("Clearing builds", .clear(.builds))
+        case (.clear, "c"): .run("Clearing caches", .clear(.caches))
+        case (.clear, "t"): .run("Clearing tmp", .clear(.temp))
+        case (.eject, "y"): .run("Ejecting", .eject(force: false))
+        case (nil, "m") where !status.disk.isMounted: .run("Creating the disk", .createDisk)
+        case (nil, "c") where status.disk.isMounted: .ask(.clear)
+        case (nil, "e") where status.disk.isMounted: .ask(.eject)
+        case (nil, "o") where status.disk.isMounted: .run("Opening Finder", .reveal(nil))
+        default: .none
+        }
+    }
+
+    private func footer(_ prompt: Prompt?, running: String?, problem: String?, status: HelperStatus) -> String {
+        func keys(_ items: [(String, String)]) -> String {
+            items.map { terminal.bold($0) + " " + terminal.dim($1) }.joined(separator: "   ")
+        }
+        if let running { return terminal.paint("● ", .warning) + running }
+        let disk = status.disk
+        switch prompt {
+        case .clear:
+            return "Delete everything in  " + keys([
+                ("b", "builds \(ByteFormat.string(disk[.builds].bytes))"), ("c", "caches \(ByteFormat.string(disk[.caches].bytes))"),
+                ("t", "tmp \(ByteFormat.string(disk[.temp].bytes))"), ("esc", "cancel"),
+            ])
+        case .eject:
+            return (status.configuration.keepContents ? "Save the files and eject?  " : terminal.paint("Eject and delete every file?  ", .bad))
+                + keys([("y", "eject"), ("esc", "cancel")])
+        case nil:
+            if let problem { return terminal.paint("! ", .bad) + problem }
+            return keys((disk.isMounted ? [("c", "clear"), ("e", "eject"), ("o", "open")] : [("m", "mount")]) + [("q", "quit")])
+        }
+    }
+
     /// Redraws the overview on the alternate screen until the user presses q or Control-C.
     static func watch(helper: any HelperBackend, workspaces load: () async -> [Workspace]) async throws -> Never {
         var status = try await helper.status()
         var workspaces = await load()
         var history = [status.disk.used]
-        var problem: String?
+        var prompt: Prompt?
+        var connectionProblem: String?
+        let job = Job()
         let screen = Screen()
+        var lastFrame = ""
         for tick in 1... {
+            for key in screen.takeKeys() {
+                let state = job.state
+                guard state.running == nil else { continue }
+                job.clearProblem()
+                let result = handle(key, prompt: prompt, status: status)
+                prompt = nil
+                switch result {
+                case .none: break
+                case .ask(let next): prompt = next
+                case .run(let label, let command): job.start(label) { try await helper.run(command) }
+                }
+            }
             let terminal = Terminal.detect() ?? Terminal()
-            var lines = Dashboard(terminal: terminal).overview(status, workspaces: workspaces, history: history)
-            if let problem { lines.append("  " + terminal.paint("! ", .bad) + problem) }
-            screen.draw(lines, footer: "  " + terminal.dim("q to quit"), rows: terminal.rows)
-            try await Task.sleep(for: .seconds(1))
+            let dashboard = Dashboard(terminal: terminal)
+            let state = job.state
+            let footer = dashboard.footer(prompt, running: state.running, problem: connectionProblem ?? state.problem, status: status)
+            let frame = Screen.frame(dashboard.overview(status, workspaces: workspaces, history: history, isLive: true),
+                                     footer: "  " + footer, rows: terminal.rows)
+            if frame != lastFrame { screen.draw(frame) }
+            lastFrame = frame
+
+            try await Task.sleep(for: .milliseconds(100))
+            guard tick.isMultiple(of: 10) else { continue }
             do {
                 status = try await helper.status()
-                problem = nil
+                connectionProblem = nil
             } catch {
-                problem = error.localizedDescription
+                connectionProblem = error.localizedDescription
             }
-            if tick.isMultiple(of: 5) { workspaces = await load() }
-            history = (history + [status.disk.used]).suffix(120)
+            if tick.isMultiple(of: 50) { workspaces = await load() }
+            history = (history + [status.disk.used]).suffix(200)
         }
         fatalError("unreachable")
+    }
+}
+
+/// One helper command that runs while the screen keeps its updates.
+private final class Job: Sendable {
+    struct State { var running: String?, problem: String? }
+    private let storage = Mutex(State())
+    var state: State { storage.withLock { $0 } }
+
+    func clearProblem() { storage.withLock { $0.problem = nil } }
+
+    func start(_ label: String, _ operation: @escaping @Sendable () async throws -> Void) {
+        storage.withLock { $0 = State(running: label) }
+        Task {
+            var problem: String?
+            do { try await operation() } catch { problem = error.localizedDescription }
+            storage.withLock { $0 = State(problem: problem) }
+        }
     }
 }
 
 /// Holds the alternate screen and unbuffered input. Every exit restores the terminal.
 private final class Screen {
     private var sources: [any DispatchSourceProtocol] = []
+    private let keys = Mutex<[Character]>([])
+
+    func takeKeys() -> [Character] {
+        keys.withLock { pending in
+            defer { pending = [] }
+            return pending
+        }
+    }
 
     init() {
         var original = termios()
@@ -227,9 +327,13 @@ private final class Screen {
             raw.c_lflag &= ~tcflag_t(ICANON | ECHO)
             tcsetattr(STDIN_FILENO, TCSANOW, &raw)
             let source = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
-            source.setEventHandler {
-                var key: UInt8 = 0
-                if read(STDIN_FILENO, &key, 1) <= 0 || key == UInt8(ascii: "q") { leave() }
+            source.setEventHandler { [weak self] in
+                var bytes = [UInt8](repeating: 0, count: 64)
+                let count = read(STDIN_FILENO, &bytes, bytes.count)
+                if count <= 0 || bytes[0] == UInt8(ascii: "q") { leave() }
+                // One key per read. An arrow key or a paste arrives as several bytes and counts as Escape.
+                let key = count == 1 ? Character(Unicode.Scalar(bytes[0])) : "\u{1B}"
+                self?.keys.withLock { $0.append(key) }
             }
             source.resume()
             sources.append(source)
@@ -237,9 +341,12 @@ private final class Screen {
         Self.write("\u{1B}[?1049h\u{1B}[?25l")
     }
 
-    func draw(_ lines: [String], footer: String, rows: Int) {
-        let visible = lines.prefix(max(1, rows - 1)) + [footer]
-        Self.write("\u{1B}[H" + visible.joined(separator: "\u{1B}[K\r\n") + "\u{1B}[K\u{1B}[J")
+    static func frame(_ lines: [String], footer: String, rows: Int) -> String {
+        (lines.prefix(max(1, rows - 1)) + [footer]).joined(separator: "\u{1B}[K\r\n")
+    }
+
+    func draw(_ frame: String) {
+        Self.write("\u{1B}[H" + frame + "\u{1B}[K\u{1B}[J")
     }
 
     private static func write(_ text: String) {

@@ -23,7 +23,7 @@ struct Terminal: Sendable {
     var rows = 24
 
     /// The drawing width inside the two-space margins.
-    var width: Int { min(max(columns - 4, 36), 76) }
+    var width: Int { min(max(columns - 4, 36), 84) }
 
     static func detect(environment: [String: String] = ProcessInfo.processInfo.environment) -> Terminal? {
         guard isatty(STDOUT_FILENO) == 1, environment["TERM"] != "dumb" else { return nil }
@@ -54,13 +54,17 @@ struct Terminal: Sendable {
     func dim(_ text: String) -> String { depth == .none ? text : "\u{1B}[2m\(text)\u{1B}[22m" }
     func done(_ text: String) -> String { paint("✓", .good) + " " + text }
 
-    /// Braille cells match the dot-matrix bar of the app. The empty part has its own glyph, so the bar also works without color.
+    private func empty(_ count: Int) -> String {
+        depth == .none ? String(repeating: "⣀", count: count) : dim(paint(String(repeating: "⣿", count: count), .hex(0x5B6270)))
+    }
+
+    /// Braille cells match the dot-matrix bar of the app. Without color, the empty part uses its own glyph.
     func bar(_ segments: [(bytes: UInt64, tone: Tone)], of capacity: UInt64, width: Int) -> String {
         let cells = Self.cells(segments.map(\.bytes), of: capacity, width: width)
         let filled = zip(cells, segments).map { count, segment in
             count == 0 ? "" : paint(String(repeating: "⣿", count: count), segment.tone)
         }.joined()
-        return filled + dim(String(repeating: "⣀", count: width - cells.reduce(0, +)))
+        return filled + empty(width - cells.reduce(0, +))
     }
 
     /// Each part that is not empty gets at least one cell, and the total never exceeds the width.
@@ -75,10 +79,21 @@ struct Terminal: Sendable {
         return cells
     }
 
-    static func sparkline(_ values: [UInt64]) -> String {
-        let peak = Double(max(values.max() ?? 0, 1))
-        let glyphs = Array("▁▂▃▄▅▆▇█")
-        return String(values.map { glyphs[min(7, Int(Double($0) / peak * 7.99))] })
+    /// A dot graph from zero to the peak, with the newest value at the right edge. Each cell holds two values and four levels.
+    static func graph(_ values: [UInt64], width: Int, height: Int) -> [String] {
+        let recent = values.suffix(width * 2)
+        let peak = Double(max(recent.max() ?? 0, 1))
+        let levels = Array(repeating: 0, count: width * 2 - recent.count) + recent.map { value in
+            value == 0 ? 0 : max(1, Int((Double(value) / peak * Double(height * 4)).rounded()))
+        }
+        let left: [UInt32] = [0x40, 0x44, 0x46, 0x47], right: [UInt32] = [0x80, 0xA0, 0xB0, 0xB8]
+        return (0..<height).map { row in
+            let base = (height - 1 - row) * 4
+            return String(String.UnicodeScalarView((0..<width).compactMap { column in
+                let first = min(4, levels[column * 2] - base), second = min(4, levels[column * 2 + 1] - base)
+                return Unicode.Scalar(0x2800 + (first > 0 ? left[first - 1] : 0) + (second > 0 ? right[second - 1] : 0))
+            }))
+        }
     }
 
     static func fit(_ text: String, _ width: Int) -> String {

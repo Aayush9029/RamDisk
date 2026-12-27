@@ -986,6 +986,22 @@ private final class CapturedOutput: Sendable {
         #expect(Terminal.cells([1, 0, 500], of: 1000, width: 40) == [1, 0, 20])
         #expect(Terminal.cells([1, 1, 1, 997, 400], of: 1000, width: 10).reduce(0, +) == 10)
         #expect(Terminal.cells([5], of: 0, width: 10) == [0])
+        #expect(Terminal.graph([0, 50, 100], width: 2, height: 1) == ["\u{2800}⣼"])
+    }
+
+    @Test func liveKeysDeleteOnlyAfterASecondKey() {
+        var status = HelperStatus()
+        status.disk.isMounted = true
+        #expect(Dashboard.handle("c", prompt: nil, status: status) == .ask(.clear))
+        #expect(Dashboard.handle("e", prompt: nil, status: status) == .ask(.eject))
+        #expect(Dashboard.handle("t", prompt: nil, status: status) == .none)
+        #expect(Dashboard.handle("\u{1B}", prompt: .eject, status: status) == .none)
+        #expect(Dashboard.handle("t", prompt: .clear, status: status) == .run("Clearing tmp", .clear(.temp)))
+    }
+
+    @Test func aTypingErrorSuggestsTheCommand() {
+        #expect(RamDiskCommandLine.closest(to: "staus") == "status")
+        #expect(RamDiskCommandLine.closest(to: "frobnicate") == nil)
     }
 
     @Test func anUnreachableHelperHasItsOwnExitCode() async {
