@@ -1,7 +1,6 @@
 # RAM Disk for Omarchy
 
-Keeps `/tmp` in RAM (a capped tmpfs) and shows it in the Omarchy bar. Click the bar item for usage and
-actions; ••• opens the settings: keep `/tmp` in RAM or on the SSD, its size, when to warn, and auto-clear.
+Keeps `/tmp` in RAM (a capped tmpfs). `ramdisk` shows and controls it in a terminal, and a monitor warns when it fills up.
 
 Run `ramdisk version` to check the installed plugin version.
 
@@ -11,8 +10,16 @@ Run `ramdisk version` to check the installed plugin version.
 cp -r linux/omarchy ~/.config/omarchy/plugins/framework.ramdisk
 cd ~/.config/omarchy/plugins/framework.ramdisk
 ./install.ts                      # CLI link, root helper + sudoers rule, monitor service
-omarchy bar put framework.ramdisk --section right
 ```
+
+The bar widget is optional and off by default. The command and the monitor work without it:
+
+```bash
+omarchy plugin enable framework.ramdisk --section right   # show it
+omarchy plugin disable framework.ramdisk                  # hide it
+```
+
+Do not run `omarchy plugin remove`, because the command runs from the plugin folder. Use `./install.ts --uninstall` first.
 
 To update, copy the new files over the old ones and run the installer again:
 
@@ -57,7 +64,7 @@ Run the tests with `bun test` in this folder.
   every 2 s (tmpfs emits no "space changed" event, and fanotify would need root), rescans the per-item
   breakdown when inotify sees `/tmp` change, and warns or auto-clears at the threshold, re-arming once usage
   drops 5 points below it. Publishes `$XDG_RUNTIME_DIR/ramdisk/status.json`.
-- **Bar widget** — `BarWidget.qml` watches that file (no polling) and runs `ramdisk` commands for its controls.
+- **Bar widget** (optional) — `BarWidget.qml` watches that file (no polling) and runs `ramdisk` commands for its controls.
 - **CLI** — `ramdisk`, described below. The bar uses the same commands.
 - **Root helper** — `system/ramdisk-mount`, installed root-owned to `/usr/local/lib/ramdisk/`. It writes
   `/etc/systemd/system/tmp.mount.d/ramdisk.conf` and remounts `/tmp`, or masks `tmp.mount` to move `/tmp` to the
